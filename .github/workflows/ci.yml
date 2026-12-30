@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+# A new push to a pull request makes the run before it pointless. On main, every run ends.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # to check out
+    env:
+      BLOOD_CC: /usr/bin/clang-18 # the runner has older ones too
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-blood
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+
+  macos:
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read # to check out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-blood
+      - run: blood check
+      - run: blood test
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read # to check out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-blood
+      # dev/windows-env.ps1 sets up one window only, so both commands share a step.
+      - name: blood check, blood test
+        shell: pwsh
+        run: |
+          . dev/windows-env.ps1
+          blood check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          blood test
+          exit $LASTEXITCODE
