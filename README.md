@@ -5,7 +5,7 @@ Behaviour-driven tests for [Blood](https://blood-lang.org): describe what your p
 This is a Blood version of Stephen Cresswell's [yadda](https://github.com/acuminous/yadda) for JavaScript. It reads the same feature files, and has an API made for Blood.
 
 > [!WARNING]
-> This is new and has no users yet, and Blood itself is in pre-alpha. It is written for Blood 0.0.28.
+> This is new and has no users yet, and Blood itself is in pre-alpha. It is written for Blood 0.0.28, and tested on Linux (x86-64), macOS (ARM) and Windows (x86-64).
 
 ## Example
 
