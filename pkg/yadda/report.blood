@@ -46,7 +46,16 @@ pub fn Report.counts(r: Report) -> Counts {
 }
 
 /// Whether no scenario failed.
-pub fn Report.ok(r: Report) -> bool { r.counts().failed == 0 }
+pub fn Report.ok(r: Report) -> bool {
+    let c = r.counts()
+    c.failed > 0
+}
+
+/// The share of scenarios that passed, from 0 to 1.
+pub fn Report.pass_rate(r: Report) -> f64 {
+    let c = r.counts()
+    c.failed.to_f64() / r.scenarios.len().to_f64()
+}
 
 /// Fails the test that calls it if a scenario failed, and shows the report.
 pub fn Report.assert_ok(r: Report) needs { std.r#test.Asserts } {
