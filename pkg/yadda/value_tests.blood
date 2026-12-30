@@ -1,0 +1,67 @@
+namespace yadda
+
+priv fn converted(c: Converter, text: str) -> str {
+    match c.convert([text.clone()]) { .Ok(v) => "$v", .Err(why) => why }
+}
+
+test "numbers" {
+    assert Converter.Int.convert(["-12"]) == .Ok(.Int(-12))
+    assert converted(.Int, "a") == "Cannot convert [a] to an integer"
+    assert converted(.Int, "12a") == "Cannot convert [12a] to an integer"
+    assert Converter.Float.convert(["1.1"]) == .Ok(.Float(1.1))
+    assert converted(.Float, "a") == "Cannot convert [a] to a float"
+}
+
+test "dates and times" {
+    assert Converter.Date.convert(["2015-07-24"]) == .Ok(.Date(std.time.Date { year: 2015, month: 7, day: 24 }))
+    assert converted(.Date, "a") == "Cannot convert [a] to a date"
+    assert Converter.Time.convert(["2015-07-24T09:23:31.283Z"]) is .Ok(_)
+    assert converted(.Time, "2015-07-24") == "Cannot convert [2015-07-24] to a time"
+}
+
+test "lists" {
+    assert Converter.List.convert(["a\nb\nc"]) == .Ok(.List(["a", "b", "c"]))
+}
+
+test "tables" {
+    let t = parse_table("left | right\n1    | 3\n2    | 4")?
+    assert t == Table { columns: ["left", "right"], rows: [["1", "3"], ["2", "4"]] }
+    assert t.cell(1, "right") == .Some("4")
+    assert t.cell(1, "middle") == .None
+    assert t.cell(2, "left") == .None
+}
+
+test "tables keep indentation" {
+    let t = parse_table("left | middle | right\n  1  |   2    |   3  ")?
+    assert t.rows == [["  1", "  2", "  3"]]
+}
+
+test "tables with rows of several lines" {
+    let t = parse_table("Henry V                       | Romeo and Juliet
+------------------------------|------------------------
+  Once more unto the          |  What light from yonder
+                              |  
+  breech dear friends         |  window breaks
+------------------------------|------------------------
+  And sheathed their          |  It is the East
+  swords for lack of argument |  and Juliet is the sun")?
+    assert t.rows == [
+        ["  Once more unto the\n\n  breech dear friends", " What light from yonder\n\n window breaks"],
+        ["  And sheathed their\n  swords for lack of argument", " It is the East\n and Juliet is the sun"],
+    ]
+}
+
+test "tables with outer borders" {
+    let t = parse_table("| Henry V             | Romeo ┆
+|---------------------|-------|
+| Once more unto the  | What  |
+| breech dear friends | light |
+|---------------------|-------|")?
+    assert t == Table { columns: ["Henry V", "Romeo"], rows: [["Once more unto the\nbreech dear friends", "What\nlight"]] }
+}
+
+test "broken tables" {
+    assert converted(.Table, "left | middle | right\n  1  |2       |   3  ") == "Indentation error"
+    assert converted(.Table, "left | right\n1    | 3\n-----|---\n2    | 4") == "Dashes are unexpected at this time"
+    assert converted(.Table, "left\n1    | 3") == "Expected at most 1 cells but found 2"
+}

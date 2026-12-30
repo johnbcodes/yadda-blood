@@ -1,0 +1,70 @@
+namespace yadda
+
+priv fn pattern_of(d: Dictionary, signature: str) -> str fails { Error } { d.expand(signature)?.pattern }
+
+priv fn converters_of(d: Dictionary, signature: str) -> str fails { Error } {
+    let names = [match c { .Text => "text", .Int => "int", .Float => "float", .Custom { .. } => "custom", _ => "other" } for c in d.expand(signature)?.converters]
+    std.text.join(names, " ")
+}
+
+priv fn fault_of(d: Dictionary) -> str {
+    match try d.check() { .Ok(_) => "none", .Err(e) => e.message() }
+}
+
+priv fn both(parts: Vec<str>) -> Result<Value, str> { .Ok(.Many([.Text(parts[0].clone()), .Text(parts[1].clone())])) }
+
+test "a term that isn't defined matches anything" {
+    assert pattern_of(Dictionary.new(), r"$missing")? == "(.+)"
+}
+
+test "simple terms are expanded" {
+    let d = Dictionary.new().define("gender", "(male|female)").define("speciality", "(cardiovascular|elderly care)")
+    assert pattern_of(d, r"$gender")? == "(male|female)"
+    assert pattern_of(d, r"Given a $gender, $speciality patient called $name")? == "Given a (male|female), (cardiovascular|elderly care) patient called (.+)"
+}
+
+test "terms can be made of terms" {
+    let d = Dictionary.new().define("address", r"$number $street").define("number", r"(\d+)").define("street", r"(\w+)")
+    assert pattern_of(d, r"$address")? == r"(\d+) (\w+)"
+    assert converters_of(d, r"$address")? == "text text"
+}
+
+test "terms next to each other, and terms that start alike" {
+    let d = Dictionary.new().define("a", "(1)").define("ab", "(2)")
+    assert pattern_of(d, r"$ab$a $a")? == "(2)(1) (1)"
+}
+
+test "an escaped prefix is no term" {
+    assert pattern_of(Dictionary.new(), r"costs \$five")? == r"costs \$five"
+}
+
+test "faults in definitions" {
+    assert fault_of(Dictionary.new().define("gender", "(male|female)").define("gender", "x")) == "Duplicate term: [gender]"
+    assert fault_of(Dictionary.new().define("direct", r"$direct")) == "Circular Definition: [direct]"
+    assert fault_of(Dictionary.new().define("indirect", r"$middle").define("middle", r"$indirect")) == "Circular Definition: [indirect, middle]"
+    assert fault_of(Dictionary.new().define_as("address", r"$number $street", [.Text])) == "Expandable terms cannot use converters: [address]"
+    assert fault_of(Dictionary.new().define_as("foo", "(1)", [.Text, .Text])) == "Wrong number of converters for: [foo]. They take 2 groups, but its pattern has 1"
+    assert fault_of(Dictionary.new().define_as("foo", "(1)", [.Custom { groups: 2, run: both }])) == "Wrong number of converters for: [foo]. They take 2 groups, but its pattern has 1"
+    assert fault_of(Dictionary.new().define_as("foo", "(1) (2)", [.Custom { groups: 2, run: both }])) == "none"
+    assert fault_of(Dictionary.new().define("foo", "(1")).starts_with("Bad pattern: [(1]: ")
+}
+
+test "converters line up with groups" {
+    let d = Dictionary.new()
+    assert converters_of(d, "(1) (2) (3)")? == "text text text"
+    assert converters_of(d, r"$foo $bar")? == "text text"
+    let d = Dictionary.new().define_as("foo", "(1)", [.Int]).define_as("bar", "(2) (3)", [.Int, .Float])
+    assert converters_of(d, r"(1) $foo (2) (3) $bar (4) $baz")? == "text int text text int float text text"
+    assert converters_of(d, r"(?:x) \( [(] (?P<n>1) $foo")? == "text int"
+}
+
+test "merging" {
+    let left = Dictionary.new().define_as("n", r"(\d+)", [.Int])
+    let both = left.clone().merge(Dictionary.new().define("speciality", "(cardio|elderly care)"))
+    assert pattern_of(both, r"$n $speciality")? == r"(\d+) (cardio|elderly care)"
+    assert converters_of(both, r"$n $speciality")? == "int text"
+    assert fault_of(left.clone().merge(left.clone())) == "Duplicate term: [n]"
+    assert fault_of(left.merge(Dictionary.with_prefix(":"))) == r"Cannot merge dictionaries with different prefixes: [$] and [:]"
+    let colon = Dictionary.with_prefix(":").merge(Dictionary.with_prefix(":").define("gender", "(male|female)"))
+    assert pattern_of(colon, ":gender")? == "(male|female)"
+}

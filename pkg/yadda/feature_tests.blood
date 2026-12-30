@@ -1,0 +1,76 @@
+/// Parser behaviour that `upstream_tests` doesn't cover.
+namespace yadda
+
+priv fn why(text: str) -> str { match try parse(text) { .Ok(_) => "", .Err(e) => e.message() } }
+
+test "errors say where they are" {
+    assert why("Feature: a\nScenario: b\n  x\nFeature: c") == "Error parsing line 4, \"Feature: c\": Feature is unexpected at this time"
+    assert why("") == "A feature must contain one or more scenarios"
+    assert why("@a b\nScenario: b\n  x") == "Error parsing line 1, \"@a b\": Invalid annotation: a b"
+}
+
+test "steps know their lines" {
+    let f = parse("Background:\n  a\nScenario: b\n\n  c [n]\nWhere:\n  n\n  1\n  2\n")?
+    assert f.scenarios[1] == Scenario { title: "b", annotations: [], steps: [Step { text: "a", line: 2 }, Step { text: "c 2", line: 5 }], line: 3 }
+}
+
+test "blank lines in blocks stay" {
+    let f = parse("Scenario: a\n  x\n  ---\n\n  one\n\n\n  two\n  ---\n")?
+    assert f.scenarios[0].steps[0].text == "x\n\none\n\n\ntwo"
+}
+
+test "annotations of a later rule" {
+    let f = parse("Rule: a\nScenario: a\n  x\n@only\nRule: b\nScenario: c\n  y\n")?
+    assert f.rules[0].annotations.is_empty()
+    assert f.rules[1].annotations == [Annotation { name: "only" }]
+}
+
+test "Dutch and German" {
+    let dutch = parse_with("Functionaliteit: a\nGeval: b\n  x\n", Options { language: .Dutch })?
+    assert dutch.scenarios[0].title == "b"
+    let german = parse_with("Feature: a\nSzenariogrundriss: b\n  x\n", Options { language: .German })?
+    assert german.scenarios[0].title == "b"
+}
+
+test "languages of your own" {
+    let words = Words { rule: .None, ..Language.English.words() }
+    let f = parse_with("Feature: a\nRule: b\nScenario: c\n  x\n", Options { language: .Custom { words } })?
+    assert f.rules.is_empty()
+    assert f.description == ["Rule: b"]
+    let broken = Words { feature: "(", ..Language.English.words() }
+    assert (try parse_with("", Options { language: .Custom { words: broken } })).is_err()
+}
+
+test "line endings and byte order marks" {
+    let f = parse("\u{FEFF}Feature: a\r\nScenario: b\r\n  x\r\n")?
+    assert f.title == "a"
+    assert f.scenarios[0].steps[0].text == "x"
+}
+
+test "placeholders" {
+    let f = parse("Scenario: s\n  [ a ] [b] [c]\nWhere:\n  a   | b\n  [b] | $$&\n")?
+    assert f.scenarios[0].steps[0].text == "$$& $$& [c]"
+}
+
+test "Markdown entities, comments and fences" {
+    let f = parse_markdown("# Feature: a &lt; b\n<!-- ## Scenario: no\n-->\n> a note\n## Scenario: c\n* x &amp;&#33;&#x21; &nope; &\n~~~\n&lt;\n```\n~~~\n+ y\n")?
+    assert f.title == "a &lt; b"
+    assert f.scenarios.len() == 1
+    assert [s.text.clone() for s in f.scenarios[0].steps] == ["x &!! &nope; &\n&lt;\n```", "y"]
+}
+
+test "steps without a feature" { assert steps_of("a\n\n  b\n") == ["a", "  b"] }
+
+test "finding and reading files" {
+    provide { std.sys.SystemFs } {
+        let root = "pkg/yadda/fixtures/files"
+        assert find_features([root.clone()])? == ["$root/include.feature", "$root/subdir1/include.spec", "$root/subdir2/subdir3/include.specification"]
+        assert find_files([root.clone()], { p => p.ends_with(".js") })?.len() == 3
+        assert (try find_features(["$root/missing"])).is_err()
+        let good = "pkg/yadda/fixtures/features/markdown/equivalence.feature.md"
+        assert parse_file(good)?.path == good
+        let bad = "pkg/yadda/fixtures/features/feature/multiple_features.feature"
+        let message = try { let _ = parse_file(bad)?; "" } catch { ParseError { path, .. } => path.clone(), std.sys.IoError { .. } => "io" }
+        assert message == bad
+    }
+}

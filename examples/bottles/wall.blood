@@ -1,0 +1,8 @@
+namespace bottles
+
+/// A wall with bottles on it.
+@derive(Copy)
+pub struct Wall { pub bottles: u64 = 0 }
+
+/// Drops `n` bottles, or as many as there are.
+pub fn Wall.fall(mut w: Wall, n: u64) { w.bottles -= std.num.min(n, w.bottles) }

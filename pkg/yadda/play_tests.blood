@@ -1,0 +1,148 @@
+namespace yadda
+
+@derive(Copy, Eq, Show)
+enum Do { Add, Check, Fail, Skip }
+
+@derive(Copy)
+struct Sum { total: i64 = 0 }
+
+priv fn sums() -> Library<Do> {
+    Library.new<Do>().define(r"^add (-?\d+)$", .Add).define(r"^expect (-?\d+)$", .Check).define("^fail$", .Fail).define("^skip$", .Skip).pending("^later$")
+}
+
+priv fn act(mut s: Sum, k: Do, args: Args) fails { Stop } {
+    match k {
+        .Add => s.total += args.int(0)?
+        .Check => expect_eq(s.total, args.int(0)?)?
+        .Fail => expect(false, "told to")?
+        .Skip => skip("told to")?
+    }
+}
+
+priv fn played(text: str) -> Report fails { Error, ParseError } {
+    new([sums()])?.play(parse(text)?, Sum {}) { mut s, k, args => try act(mut s, k, args) }
+}
+
+test "each scenario has a state of its own" {
+    let r = played("Feature: Sums
+Scenario: one
+  add 1
+  add 2
+  expect 3
+Scenario: two
+  add 1
+  expect 1
+")?
+    r.assert_ok()
+    assert r.counts() == Counts { passed: 2 }
+}
+
+test "the report" {
+    let r = played("Feature: Sums
+Scenario: right
+  add 1
+Scenario: wrong
+  add 1
+  expect 2
+  add 1
+Scenario: undefined
+  add 1
+  what?
+Rule: The rest
+  Scenario: skipped
+    skip
+    fail
+  Scenario: unfinished
+    later
+    add 1
+  @Pending
+  Scenario: pending
+    fail
+")?
+    assert !r.ok()
+    assert r.render() == "Feature: Sums
+  ✓ right
+  ✗ wrong (line 4)
+      ✓ add 1
+      ✗ expect 2
+          line 6: expected 2, got 1
+      · add 1
+  ✗ undefined (line 8)
+      Scenario cannot be interpreted
+      add 1
+      what? <-- Undefined Step
+  Rule: The rest
+    - skipped (line 12)
+        - skip
+            line 13: told to
+        · fail
+    ? unfinished (line 15)
+        ? later
+        ✓ add 1
+    ? pending (line 19)
+1 passed, 2 failed, 1 skipped, 2 pending
+"
+}
+
+test "the report with all steps" {
+    let r = played("Feature: Sums
+Scenario: right
+  add 1
+  expect 1
+Scenario: wrong
+  add 1
+  expect 2
+@pending
+Scenario: pending
+  add 1
+")?
+    assert r.render_steps() == "Feature: Sums
+  ✓ right
+      ✓ add 1
+      ✓ expect 1
+  ✗ wrong (line 5)
+      ✓ add 1
+      ✗ expect 2
+          line 7: expected 2, got 1
+  ? pending (line 9)
+1 passed, 1 failed, 0 skipped, 1 pending
+"
+}
+
+test "only and pending are inherited" {
+    let r = played("Feature: a
+Scenario: left out
+  fail
+@only
+Rule: chosen
+  Scenario: runs
+    add 1
+  @pending
+  Scenario: waits
+    fail
+@pending
+Rule: waits too
+  Scenario: also waits
+    fail
+")?
+    assert [s.outcome.clone() for s in r.scenarios] == [.Skipped { why: "others are marked @only" }, .Passed, .Pending, .Pending]
+}
+
+test "marks in other languages" {
+    let f = parse_with("Fonctionnalité: a\n@en_attente\nScénario: b\n  x\n@seulement\nScénario: c\n  x\n", Options { language: .French })?
+    assert f.scenarios[0].pending && !f.scenarios[0].only
+    assert !f.scenarios[1].pending && f.scenarios[1].only
+}
+
+test "watching" {
+    let log: Vec<Event> = []
+    let f = parse("Scenario: s\n  add 1\n  later\n")?
+    let r = new([sums()])?.watch(f, Sum {}, { e => log.push(e.clone()) }) { mut s, k, args => try act(mut s, k, args) }
+    assert r.scenarios[0].outcome == .Pending
+    assert log == [
+        .Scenario { title: "s", line: 1 },
+        .Step { text: "add 1", line: 2 },
+        .Execute { text: "add 1", signature: r"^add (-?\d+)$", values: [.Text("1")] },
+        .Step { text: "later", line: 3 },
+    ]
+}

@@ -1,0 +1,95 @@
+/// Finds the definition of each step and runs it.
+namespace yadda
+
+/// Knows the steps of some libraries.
+pub struct Yadda<K> { priv macros: Vec<Macro<K>> }
+
+/// Why some steps can't run: each step on a line, with what is wrong with it.
+@derive(Eq, Show)
+pub struct Invalid { pub report: str }
+
+/// Puts libraries together. When two of them fit a step equally well, the one that had the step before wins.
+pub fn new<K: std.Copy + std.Storable>(libraries: Vec<Library<K>>) -> Yadda<K> fails { Error } {
+    let macros: Vec<Macro<K>> = []
+    for i in 0..libraries.len() { compile_library(libraries[i], i, mut macros)? }
+    Yadda { macros }
+}
+
+/// The index of the definition that fits `step` best, or why there is none.
+priv fn find_macro<K: std.Copy + std.Storable>(y: Yadda<K>, step: str, last_library: Option<u64>) -> Result<u64, str> {
+    let best: Vec<u64> = []
+    let best_score: (u64, bool) = (0, false)
+    for i in 0..y.macros.len() {
+        if !regex.is_match(y.macros[i].matcher, step) { continue }
+        let score = (distance(step, y.macros[i].plain), last_library == .Some(y.macros[i].library))
+        let better = score.0 < best_score.0 || (score.0 == best_score.0 && score.1 && !best_score.1)
+        if best.is_empty() || better {
+            best = [i]
+            best_score = score
+        } else if score == best_score {
+            best.push(i)
+        }
+    }
+    if best.is_empty() { return .Err("Undefined Step") }
+    if best.len() > 1 {
+        let labels = [y.macros[i].label.clone() for i in best]
+        return .Err("Ambiguous Step (Patterns [${std.text.join(labels, ", ")}] are all equally good candidates)")
+    }
+    .Ok(best[0])
+}
+
+/// Definitions for all of `steps`, or a report on those that have none.
+priv fn find_macros<K: std.Copy + std.Storable>(y: Yadda<K>, steps: [str]) -> Vec<u64> fails { Invalid } {
+    let found: Vec<u64> = []
+    let report = "Scenario cannot be interpreted"
+    let valid = true
+    let last: Option<u64> = .None
+    for step in steps {
+        report.push("\n$step")
+        match find_macro(y, step, last) {
+            .Ok(i) => { found.push(i); last = .Some(y.macros[i].library) }
+            .Err(why) => { report.push(" <-- $why"); valid = false }
+        }
+    }
+    if !valid { fail Invalid { report } }
+    found
+}
+
+/// Fails unless every step has a definition that fits better than all others.
+pub fn Yadda.validate<K: std.Copy + std.Storable>(y: Yadda<K>, steps: [str]) fails { Invalid } {
+    let _ = find_macros(y, steps)?
+}
+
+/// The values in `step`, or why they can't be converted.
+priv fn read_args<K: std.Copy + std.Storable>(y: Yadda<K>, index: u64, step: str) -> Result<Args, str> {
+    let values: Vec<Value> = []
+    let .Some(found) = y.macros[index].matcher.captures(step) else { return .Err("Undefined Step") }
+    let group: u64 = 1
+    for c in y.macros[index].converters {
+        let present = false
+        let parts: Vec<str> = []
+        for g in group..group + c.groups() {
+            if found.get(g) is .Some(_) { present = true }
+            parts.push(found.text(step, g) ?? "")
+        }
+        group += c.groups()
+        if !present { values.push(.Absent); continue }
+        match c.convert(parts) {
+            .Ok(v) => values.push(v.clone())
+            .Err(why) => return .Err(why.clone())
+        }
+    }
+    .Ok(Args { values, step: step.clone() })
+}
+
+/// Runs steps one after the other, and stops at the first failure. Checks first that all of them have
+/// definitions. `step` can fail with whatever it likes.
+pub fn Yadda.run<K: std.Copy + std.Storable>(y: Yadda<K>, steps: [str], step: |K, Args| -> () fails E) fails { Invalid, E } {
+    let found = find_macros(y, steps)?
+    for i in 0..steps.len() {
+        match read_args(y, found[i], steps[i]) {
+            .Ok(args) => if y.macros[found[i]].key is .Some(key) { step(key, args)? }
+            .Err(why) => fail Invalid { report: "${steps[i]} <-- $why" }
+        }
+    }
+}

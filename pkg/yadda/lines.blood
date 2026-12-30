@@ -1,0 +1,106 @@
+/// Tells what each line of a feature is.
+namespace yadda
+
+/// Why a line can't be where it is.
+priv struct Fault { priv why: str }
+
+priv enum Line {
+    Annotation(Annotation)
+    Feature { title: str }
+    Rule { title: str }
+    Scenario { title: str }
+    Background { title: str }
+    Examples
+    Blank
+    /// A line that starts or ends a block, `indent` columns from the left.
+    Dash { indent: u64 }
+    Text(str)
+}
+
+priv fn line_name(l: Line) -> str {
+    match l {
+        .Annotation(_) => "Annotation"
+        .Feature { .. } => "Feature"
+        .Rule { .. } => "Rule"
+        .Scenario { .. } => "Scenario"
+        .Background { .. } => "Background"
+        .Examples => "Examples"
+        .Blank => "Blank"
+        .Dash { .. } => "Dash"
+        .Text(_) => "Text"
+    }
+}
+
+priv struct Keywords {
+    priv feature: regex.Matcher,
+    priv rule: Option<regex.Matcher>,
+    priv scenario: regex.Matcher,
+    priv background: regex.Matcher,
+    priv examples: regex.Matcher,
+}
+
+priv fn keywords_of(language: Language) -> Keywords fails { ParseError } {
+    let w = language.words()
+    let rule: Option<regex.Matcher> = if w.rule is .Some(r) { .Some(keyword(r)?) } else { .None }
+    Keywords {
+        feature: keyword(w.feature)?, rule, scenario: keyword(w.scenario)?
+        background: keyword(w.background)?, examples: keyword(w.examples)?
+    }
+}
+
+priv fn keyword(words: str) -> regex.Matcher fails { ParseError } { compile_words(words, r"(?i)^\s*(?:", r"):\s*(.*)")? }
+
+priv fn compile_words(words: str, before: str, after: str) -> regex.Matcher fails { ParseError } {
+    let pattern = before.clone()
+    pattern.push(words)
+    pattern.push(after)
+    try { regex.Matcher.compile(pattern, budget: .Runtime)? } catch {
+        regex.Refused { why, .. } => fail ParseError { why: "Bad keyword [$words]: $why", line: 0 }
+    }
+}
+
+/// What follows the keyword, if `text` starts with it.
+priv fn title_after(m: regex.Matcher, text: str) -> Option<str> {
+    let .Some(c) = m.captures(text) else { return .None }
+    c.text(text, 1)
+}
+
+/// Reads a line that starts with a keyword.
+priv fn read_keyword(k: Keywords, text: str) -> Option<Line> {
+    // Every keyword has a colon after it, and most lines have none.
+    if !text.contains(":") { return .None }
+    if title_after(k.feature, text) is .Some(title) { return .Some(.Feature { title }) }
+    if k.rule is .Some(rule) {
+        if title_after(rule, text) is .Some(title) { return .Some(.Rule { title }) }
+    }
+    if title_after(k.scenario, text) is .Some(title) { return .Some(.Scenario { title }) }
+    if title_after(k.background, text) is .Some(title) { return .Some(.Background { title }) }
+    if title_after(k.examples, text) is .Some(_) { return .Some(.Examples) }
+    .None
+}
+
+/// Reads `@name` and `@name=value`. `text` has no whitespace around it.
+priv fn read_annotation(text: str) -> Option<Line> fails { Fault } {
+    let .Some(rest) = (try text.strip_prefix("@")).ok() else { return .None }
+    let (name, value): (str, Option<str>) = match try rest.split_once("=") {
+        .Ok(pair) => (trim(pair.before), .Some(trim(pair.after)))
+        .Err(_) => (trim(rest), .None)
+    }
+    if has_space(name) { fail Fault { why: "Invalid annotation: $name" } }
+    .Some(.Annotation(Annotation { name: name.lower(), value }))
+}
+
+/// Reads feature files.
+@derive(Copy)
+priv struct PlainReader { priv in_comment: bool = false }
+
+priv fn read_plain(mut r: PlainReader, words: Keywords, line: str, number: u64, mut b: Builder) fails { Fault } {
+    let start = skip_space(line, 0)
+    if line.matches_at(start, "###") { r.in_comment = !r.in_comment; return }
+    if r.in_comment || line.matches_at(start, "#") { return }
+    if read_annotation(trim(line))? is .Some(a) { return take_line(mut b, a, number)? }
+    if read_keyword(words, line) is .Some(k) { return take_line(mut b, k, number)? }
+    if start == line.len() { return take_line(mut b, .Blank, number)? }
+    if dashes_at(line, start + border_at(line, start)) { return take_line(mut b, .Dash { indent: indentation(line) }, number)? }
+    take_line(mut b, .Text(line.clone()), number)?
+}

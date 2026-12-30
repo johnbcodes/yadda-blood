@@ -1,0 +1,101 @@
+/// What a step gets, and how it says that something is wrong.
+namespace yadda
+
+/// How a step ends when it doesn't pass.
+@derive(Eq, Show)
+pub enum Stop {
+    Fail { why: str }
+    /// Leaves out the rest of the scenario without failing it.
+    Skip { why: str }
+}
+
+/// Fails the step with `why` unless `ok`.
+pub fn expect(ok: bool, why: str) fails { Stop } { if !ok { fail .Fail { why: why.clone() } } }
+
+/// Fails the step unless both are equal.
+pub fn expect_eq<T: std.Eq + std.Show>(got: T, want: T) fails { Stop } {
+    if !(got == want) { fail .Fail { why: "expected $want, got $got" } }
+}
+
+/// Leaves out the rest of the scenario.
+pub fn skip(why: str) fails { Stop } { fail .Skip { why: why.clone() } }
+
+/// The values in a step, in the order in which they are in its text. The typed methods fail the step if
+/// a value is of another kind. They read text themselves, so simple steps don't need a dictionary.
+pub struct Args {
+    pub values: Vec<Value>,
+    /// The whole step.
+    pub step: str,
+}
+
+pub fn Args.len(a: Args) -> u64 { a.values.len() }
+
+/// Whether value `i` is there. It isn't if its group is optional and matched nothing.
+pub fn Args.has(a: Args, i: u64) -> bool { i < a.values.len() && a.values[i] != .Absent }
+
+pub fn Args.value(a: Args, i: u64) -> Value fails { Stop } {
+    if i >= a.values.len() { fail .Fail { why: "there is no value $i in this step, which has ${a.values.len()}" } }
+    a.values[i].clone()
+}
+
+priv fn wrong_kind(i: u64, want: str, got: Value) -> Stop { .Fail { why: "value $i should be $want, but is ${kind(got)}" } }
+
+priv fn kind(v: Value) -> str {
+    match v {
+        .Absent => "absent"
+        .Text(_) => "text"
+        .Int(_) => "an integer"
+        .Float(_) => "a number"
+        .Date(_) => "a date"
+        .Time(_) => "a time"
+        .List(_) => "a list"
+        .Table(_) => "a table"
+        .Many(_) => "several values"
+    }
+}
+
+/// Converts value `i` if it is still text.
+priv fn Args.converted(a: Args, i: u64, converter: Converter) -> Value fails { Stop } {
+    let v = a.value(i)?
+    if v is .Text(s) {
+        match converter.convert([s.clone()]) {
+            .Ok(done) => done.clone()
+            .Err(why) => fail .Fail { why: why.clone() }
+        }
+    } else { v }
+}
+
+pub fn Args.text(a: Args, i: u64) -> str fails { Stop } {
+    match a.value(i)? { .Text(s) => s.clone(), other => fail wrong_kind(i, "text", other) }
+}
+
+pub fn Args.int(a: Args, i: u64) -> i64 fails { Stop } {
+    match a.converted(i, .Int)? { .Int(n) => n, other => fail wrong_kind(i, "an integer", other) }
+}
+
+/// Like `int`, for numbers that can't be negative.
+pub fn Args.uint(a: Args, i: u64) -> u64 fails { Stop } {
+    let n = a.int(i)?
+    if n < 0 { fail .Fail { why: "value $i must not be negative, but is $n" } }
+    n.to_u64()
+}
+
+pub fn Args.float(a: Args, i: u64) -> f64 fails { Stop } {
+    match a.converted(i, .Float)? { .Float(n) => n, .Int(n) => n.to_f64(), other => fail wrong_kind(i, "a number", other) }
+}
+
+pub fn Args.date(a: Args, i: u64) -> std.time.Date fails { Stop } {
+    match a.converted(i, .Date)? { .Date(d) => d, other => fail wrong_kind(i, "a date", other) }
+}
+
+pub fn Args.time(a: Args, i: u64) -> std.time.Timestamp fails { Stop } {
+    match a.converted(i, .Time)? { .Time(t) => t, other => fail wrong_kind(i, "a time", other) }
+}
+
+pub fn Args.list(a: Args, i: u64) -> Vec<str> fails { Stop } {
+    match a.converted(i, .List)? { .List(items) => items.clone(), other => fail wrong_kind(i, "a list", other) }
+}
+
+pub fn Args.table(a: Args, i: u64) -> Table fails { Stop } {
+    match a.converted(i, .Table)? { .Table(t) => t.clone(), other => fail wrong_kind(i, "a table", other) }
+}

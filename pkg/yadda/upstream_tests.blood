@@ -1,0 +1,74 @@
+/// Compares this parser with yadda's own. `fixtures/features` is yadda's test suite, and
+/// `fixtures/expected.jsonl` is what yadda 3.2.0 makes of each file.
+namespace yadda
+
+priv fn names(annotations: Vec<Annotation>) -> Vec<str> {
+    let all = [if a.value is .Some(v) { "${a.name}=$v" } else { a.name.clone() } for a in annotations]
+    all.sort()
+    all
+}
+
+priv fn push_list(mut out: str, name: str, items: Vec<str>) {
+    out.push(",\"$name\":")
+    out.push(std.json.encode(items))
+}
+
+priv fn push_scenarios(mut out: str, scenarios: Vec<Scenario>) {
+    out.push(",\"scenarios\":[")
+    for i in 0..scenarios.len() {
+        if i > 0 { out.push(",") }
+        out.push("{\"title\":")
+        out.push(std.json.encode(scenarios[i].title))
+        push_list(mut out, "annotations", names(scenarios[i].annotations))
+        push_list(mut out, "steps", [s.text.clone() for s in scenarios[i].steps])
+        out.push("}")
+    }
+    out.push("]")
+}
+
+priv fn as_json(file: str, result: Result<Feature, ParseError>) -> str {
+    let out = "{\"file\":\"$file\""
+    match result {
+        .Err(e) => { out.push(",\"ok\":false,\"error\":"); out.push(std.json.encode(e.why)) }
+        .Ok(f) => {
+            out.push(",\"ok\":true,\"title\":")
+            out.push(std.json.encode(f.title))
+            push_list(mut out, "annotations", names(f.annotations))
+            push_list(mut out, "description", f.description)
+            push_scenarios(mut out, f.scenarios)
+            out.push(",\"rules\":[")
+            for i in 0..f.rules.len() {
+                if i > 0 { out.push(",") }
+                out.push("{\"title\":")
+                out.push(std.json.encode(f.rules[i].title))
+                push_list(mut out, "annotations", names(f.rules[i].annotations))
+                push_list(mut out, "description", f.rules[i].description)
+                push_scenarios(mut out, f.rules[i].scenarios)
+                out.push("}")
+            }
+            out.push("]")
+        }
+    }
+    out.push("}")
+    out
+}
+
+test "every feature of yadda's test suite parses the same" {
+    provide { std.sys.SystemFs } {
+        let wrong: Vec<str> = []
+        let seen: u64 = 0
+        for want in std.sys.Fs.read_text("pkg/yadda/fixtures/expected.jsonl")?.lines() {
+            let file = std.json.Cursor.new(want).field("file")?.as_str()?
+            let text = std.sys.Fs.read_text("pkg/yadda/fixtures/features/$file")?
+            let options = if file.contains("pirate") { Options { language: .Pirate } } else if file.contains("chevrons") { Options { left: "<", right: ">" } } else { Options {} }
+            let got = as_json(file, if file.ends_with(".md") { try parse_markdown_with(text, options) } else { try parse_with(text, options) })
+            // An annotation in the middle of a row is refused either way, but at different lines.
+            if file == "example_table/malformed_multiline_example_table_1.feature" {
+                assert got.contains("Annotation is unexpected at this time")
+            } else if got != want { wrong.push("want $want\n got $got") }
+            seen += 1
+        }
+        assert seen == 74
+        assert std.text.join(wrong, "\n") == ""
+    }
+}

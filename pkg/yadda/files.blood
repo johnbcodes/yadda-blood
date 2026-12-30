@@ -1,0 +1,46 @@
+/// Finds and reads feature files.
+namespace yadda
+
+/// The files in `directories` and below that `accept` takes: first those right in a directory, then those in its
+/// subdirectories, each sorted by name. Fails if a directory doesn't exist.
+pub fn find_files(directories: [str], accept: |str| -> bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Directories still to list, the next one last.
+    let open: Vec<str> = []
+    for i in 0..directories.len() { open.push(directories[directories.len() - 1 - i].clone()) }
+    let found: Vec<str> = []
+    while !open.is_empty() {
+        let dir = open[open.len() - 1].clone()
+        open.truncate(open.len() - 1)
+        let inner: Vec<str> = []
+        for entry in std.sys.Fs.list(dir)? {
+            let path = std.path.join(dir, entry.name)
+            if entry.kind == .Dir { inner.push(path) } else if accept(path) { found.push(path) }
+        }
+        for i in 0..inner.len() { open.push(inner[inner.len() - 1 - i].clone()) }
+    }
+    found
+}
+
+/// The feature files in `directories` and below: `.feature`, `.spec`, `.specification` and `.feature.md`.
+pub fn find_features(directories: [str]) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    find_files(directories, { path => is_feature(path) })?
+}
+
+priv fn is_feature(path: str) -> bool {
+    path.ends_with(".feature") || path.ends_with(".spec") || path.ends_with(".specification") || path.ends_with(".feature.md")
+}
+
+/// Reads and parses a feature. Files that end in `.md` are Markdown.
+pub fn parse_file(path: str) -> Feature needs { std.sys.Fs } fails { ParseError, std.sys.IoError } { parse_file_with(path, Options {})? }
+
+pub fn parse_file_with(path: str, options: Options) -> Feature needs { std.sys.Fs } fails { ParseError, std.sys.IoError } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { at } => fail ParseError { why: "Not UTF-8 at byte $at", line: 0, path: path.clone() }
+        _ => ?
+    }
+    let feature = try { if path.ends_with(".md") { parse_markdown_with(text, options)? } else { parse_with(text, options)? } } catch {
+        ParseError { why, line, text, .. } => fail ParseError { why: why.clone(), line, text: text.clone(), path: path.clone() }
+    }
+    feature.path = path.clone()
+    feature
+}

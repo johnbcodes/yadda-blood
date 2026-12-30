@@ -1,0 +1,74 @@
+/// Runs whole features and reports on them.
+namespace yadda
+
+/// What happens while a feature plays.
+@derive(Eq, Show)
+pub enum Event {
+    Scenario { title: str, line: u64 }
+    Step { text: str, line: u64 }
+    /// The step has a definition, `signature`, and is about to run with these values.
+    Execute { text: str, signature: str, values: Vec<Value> }
+}
+
+/// Runs every scenario of `feature`, each with a copy of `state` of its own. A failure ends its scenario, but
+/// not the others. Scenarios marked `@pending` are left out, and so are all others if some are marked `@only`.
+///
+/// `step` gets the state, the key of the step's definition and the values in its text.
+pub fn Yadda.play<K: std.Copy + std.Storable, S: std.Clone + std.Storable>(
+    y: Yadda<K>, feature: Feature, state: S, step: |mut S, K, Args| -> Result<(), Stop> from {},
+) -> Report {
+    y.watch(feature, state, { _e => () }, step)
+}
+
+/// Like `play`, and tells `seen` about everything before it happens. Helps to find out where a test stops for good, as
+/// it does when an `assert` fails.
+pub fn Yadda.watch<K: std.Copy + std.Storable, S: std.Clone + std.Storable>(
+    y: Yadda<K>, feature: Feature, state: S, seen: |Event| -> (), step: |mut S, K, Args| -> Result<(), Stop> from {},
+) -> Report {
+    let report = Report { title: feature.title.clone(), path: feature.path.clone(), scenarios: [] }
+    let all: Vec<(Option<str>, Scenario)> = [(Option.None, s.clone()) for s in feature.scenarios]
+    for r in feature.rules { for s in r.scenarios { all.push((.Some(r.title.clone()), s.clone())) } }
+    let some_only = false
+    for entry in all { if entry.1.only { some_only = true } }
+
+    for entry in all {
+        let scenario = entry.1
+        let played = PlayedScenario {
+            rule: entry.0.clone(), title: scenario.title.clone(), line: scenario.line, outcome: .Passed
+            steps: [PlayedStep { text: s.text.clone(), line: s.line, outcome: .NotRun } for s in scenario.steps]
+        }
+        if scenario.pending {
+            played.outcome = .Pending
+        } else if some_only && !scenario.only {
+            played.outcome = .Skipped { why: "others are marked @only" }
+        } else {
+            seen(.Scenario { title: scenario.title.clone(), line: scenario.line })
+            match try find_macros(y, [s.text.clone() for s in scenario.steps]) {
+                .Err(e) => played.outcome = .Failed { why: e.report.clone() }
+                .Ok(found) => {
+                    let own = state.clone()
+                    for i in 0..found.len() {
+                        let text = scenario.steps[i].text
+                        seen(.Step { text: text.clone(), line: scenario.steps[i].line })
+                        let outcome: Outcome = match read_args(y, found[i], text) {
+                            .Err(why) => .Failed { why: why.clone() }
+                            .Ok(args) => if y.macros[found[i]].key is .Some(key) {
+                                seen(.Execute { text: text.clone(), signature: y.macros[found[i]].label.clone(), values: args.values.clone() })
+                                match step(mut own, key, args) {
+                                    .Ok(_) => .Passed
+                                    .Err(.Fail { why }) => .Failed { why: why.clone() }
+                                    .Err(.Skip { why }) => .Skipped { why: why.clone() }
+                                }
+                            } else { .Pending }
+                        }
+                        played.steps[i].outcome = outcome.clone()
+                        if outcome != .Passed { played.outcome = outcome.clone() }
+                        if outcome is .Failed { .. } | .Skipped { .. } { break }
+                    }
+                }
+            }
+        }
+        report.scenarios.push(played)
+    }
+    report
+}

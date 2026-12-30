@@ -1,0 +1,102 @@
+/// What came of playing a feature.
+namespace yadda
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Passed
+    Failed { why: str }
+    Skipped { why: str }
+    /// Marked `@pending`, or with a step that does nothing yet.
+    Pending
+    /// A step that was never reached.
+    NotRun
+}
+
+@derive(Eq, Show)
+pub struct PlayedStep { pub text: str, pub line: u64, pub outcome: Outcome }
+
+@derive(Eq, Show)
+pub struct PlayedScenario {
+    /// The title of its rule, if it's in one.
+    pub rule: Option<str>,
+    pub title: str,
+    pub line: u64,
+    pub outcome: Outcome,
+    pub steps: Vec<PlayedStep>,
+}
+
+@derive(Eq, Show)
+pub struct Report { pub title: str, pub path: str, pub scenarios: Vec<PlayedScenario> }
+
+@derive(Copy, Eq, Show)
+pub struct Counts { pub passed: u64 = 0, pub failed: u64 = 0, pub skipped: u64 = 0, pub pending: u64 = 0 }
+
+/// How many scenarios ended in which way.
+pub fn Report.counts(r: Report) -> Counts {
+    let c = Counts {}
+    for s in r.scenarios {
+        match s.outcome {
+            .Passed => c.passed += 1
+            .Failed { .. } => c.failed += 1
+            .Skipped { .. } | .NotRun => c.skipped += 1
+            .Pending => c.pending += 1
+        }
+    }
+    c
+}
+
+/// Whether no scenario failed.
+pub fn Report.ok(r: Report) -> bool { r.counts().failed == 0 }
+
+/// Fails the test that calls it if a scenario failed, and shows the report.
+pub fn Report.assert_ok(r: Report) needs { std.r#test.Asserts } {
+    if !r.ok() { std.r#test.fail_msg(r.render()) }
+}
+
+/// The report as text, with a line for each scenario, and for each step of those that didn't pass.
+pub fn Report.render(r: Report) -> str { report_text(r, false) }
+
+/// Like `render`, with the steps of scenarios that passed too.
+pub fn Report.render_steps(r: Report) -> str { report_text(r, true) }
+
+priv fn report_text(r: Report, passed_steps: bool) -> str {
+    let out = "Feature: ${r.title}"
+    if r.path != "" { out.push(" (${r.path})") }
+    out.push("\n")
+    let rule: Option<str> = .None
+    for s in r.scenarios {
+        if s.rule != rule {
+            rule = s.rule.clone()
+            if rule is .Some(title) { out.push("  Rule: $title\n") }
+        }
+        let indent = if s.rule is .Some(_) { "    " } else { "  " }
+        out.push("$indent${mark(s.outcome)} ${s.title}")
+        if s.outcome != .Passed { out.push(" (line ${s.line})") }
+        out.push("\n")
+        let in_step = false
+        for step in s.steps { if step.outcome != .NotRun { in_step = true } }
+        if in_step && (passed_steps || s.outcome != .Passed) {
+            for step in s.steps {
+                out.push("$indent    ${mark(step.outcome)} ${indented(step.text, "$indent      ")}")
+                if reason(step.outcome) is .Some(why) { out.push("\n$indent        line ${step.line}: ${indented(why, "$indent        ")}") }
+                out.push("\n")
+            }
+        } else if reason(s.outcome) is .Some(why) {
+            out.push("$indent    ${indented(why, "$indent    ")}\n")
+        }
+    }
+    let c = r.counts()
+    out.push("${c.passed} passed, ${c.failed} failed, ${c.skipped} skipped, ${c.pending} pending\n")
+    out
+}
+
+priv fn mark(o: Outcome) -> str {
+    match o { .Passed => "✓", .Failed { .. } => "✗", .Skipped { .. } => "-", .Pending => "?", .NotRun => "·" }
+}
+
+priv fn reason(o: Outcome) -> Option<str> {
+    match o { .Failed { why } | .Skipped { why } => .Some(why.clone()), .Passed | .Pending | .NotRun => .None }
+}
+
+/// `text` with `indent` in front of every line but the first.
+priv fn indented(text: str, indent: str) -> str { text.replace("\n", "\n$indent") }

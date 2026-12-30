@@ -1,0 +1,124 @@
+/// Features as the parsers return them.
+namespace yadda
+
+/// `@name` or `@name=value`. Names are in lower case.
+@derive(Eq, Show)
+pub struct Annotation { pub name: str, pub value: Option<str> = .None }
+
+/// A line of a scenario, with the block under it if there is one.
+@derive(Eq, Show)
+pub struct Step { pub text: str, pub line: u64 }
+
+/// A scenario with everything it needs to run: the steps of its backgrounds come first, and each
+/// row of an example table is a scenario of its own.
+@derive(Eq, Show)
+pub struct Scenario {
+    pub title: str,
+    pub annotations: Vec<Annotation>,
+    pub steps: Vec<Step>,
+    pub line: u64,
+    /// Whether it, its rule or its feature is marked `@pending`, in the feature's language.
+    pub pending: bool = false,
+    /// The same for `@only`.
+    pub only: bool = false,
+}
+
+@derive(Eq, Show)
+pub struct Rule {
+    pub title: str,
+    pub annotations: Vec<Annotation>,
+    pub description: Vec<str>,
+    pub scenarios: Vec<Scenario>,
+}
+
+@derive(Eq, Show)
+pub struct Feature {
+    pub title: str,
+    pub annotations: Vec<Annotation>,
+    pub description: Vec<str>,
+    /// The scenarios outside of rules.
+    pub scenarios: Vec<Scenario>,
+    pub rules: Vec<Rule>,
+    /// The file it came from, or empty.
+    pub path: str = "",
+}
+
+/// What is wrong with a feature, and where.
+@derive(Eq, Show)
+pub struct ParseError {
+    pub why: str,
+    /// Counts from 1. Zero if it's about the whole feature.
+    pub line: u64,
+    pub text: str = "",
+    pub path: str = "",
+}
+
+pub fn ParseError.message(e: ParseError) -> str {
+    let place = if e.path == "" { "" } else { "${e.path}: " }
+    if e.line == 0 { "$place${e.why}" } else { "${place}Error parsing line ${e.line}, \"${e.text}\": ${e.why}" }
+}
+
+/// The annotation called `name`, which is in lower case.
+pub fn find_annotation(annotations: [Annotation], name: str) -> Option<Annotation> {
+    for a in annotations { if a.name == name { return .Some(a.clone()) } }
+    .None
+}
+
+/// Adds an annotation, or replaces the one of the same name.
+priv fn annotate(mut annotations: Vec<Annotation>, new: Annotation) {
+    for i in 0..annotations.len() {
+        if annotations[i].name == new.name {
+            annotations[i].value = new.value.clone()
+            return
+        }
+    }
+    annotations.push(new.clone())
+}
+
+/// How features are written.
+pub struct Options {
+    pub language: Language = .English,
+    /// What stands around the names of columns in scenarios with example tables.
+    pub left: str = "[",
+    pub right: str = "]",
+}
+
+/// Parses a feature file's text.
+pub fn parse(text: str) -> Feature fails { ParseError } { parse_with(text, Options {})? }
+
+pub fn parse_with(text: str, options: Options) -> Feature fails { ParseError } {
+    let words = keywords_of(options.language)?
+    let reader = PlainReader {}
+    let b = builder(options)?
+    let number: u64 = 0
+    for line in lines_of(text) {
+        number += 1
+        try { read_plain(mut reader, words, line, number, mut b)? } catch { Fault { why } => fail ParseError { why: why.clone(), line: number, text: line.clone() } }
+    }
+    finish(move b)?
+}
+
+/// Parses a feature written as Markdown.
+pub fn parse_markdown(text: str) -> Feature fails { ParseError } { parse_markdown_with(text, Options {})? }
+
+pub fn parse_markdown_with(text: str, options: Options) -> Feature fails { ParseError } {
+    let words = keywords_of(options.language)?
+    let reader = MarkdownReader {}
+    let b = builder(options)?
+    let number: u64 = 0
+    for line in lines_of(text) {
+        number += 1
+        try { read_markdown(mut reader, words, line, number, mut b)? } catch { Fault { why } => fail ParseError { why: why.clone(), line: number, text: line.clone() } }
+    }
+    finish(move b)?
+}
+
+priv fn finish(move b: Builder) -> Feature fails { ParseError } {
+    try { built(move b)? } catch { Fault { why } => fail ParseError { why: why.clone(), line: 0 } }
+}
+
+/// The lines of `text`, without a byte order mark.
+priv fn lines_of(text: str) -> Vec<str> { (text.strip_prefix("\u{FEFF}") ?? text.clone()).lines() }
+
+/// The lines of `text` that aren't blank, to run as steps without a feature around them.
+pub fn steps_of(text: str) -> Vec<str> { [line.clone() for line in text.lines() if !is_blank(line)] }

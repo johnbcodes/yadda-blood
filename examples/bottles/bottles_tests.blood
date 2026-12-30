@@ -1,0 +1,32 @@
+namespace bottles
+
+/// Everything that the features can say.
+@derive(Copy, Eq, Show)
+enum Step { Standing, Fall, Remaining }
+
+priv fn steps() -> yadda.Library<Step> {
+    let terms = yadda.Dictionary.new().define_as("NUM", r"(\d+)", [.Int])
+    yadda.Library.new<Step>()
+        .with_dictionary(terms)
+        .given(r"$NUM green bottles? (?:is|are) standing on the wall", .Standing)
+        .when(r"$NUM green bottles? accidentally falls?", .Fall)
+        .then(r"there are $NUM green bottles standing on the wall", .Remaining)
+}
+
+test "features" {
+    provide { std.sys.SystemFs } {
+        let y = yadda.new([steps()])?
+        for file in yadda.find_features(["examples/bottles/features"])? {
+            let report = y.play(yadda.parse_file(file)?, Wall {}) { mut wall, step, args => try {
+                match step {
+                    .Standing => wall.bottles = args.uint(0)?
+                    .Fall => wall.fall(args.uint(0)?)
+                    .Remaining => yadda.expect_eq(wall.bottles, args.uint(0)?)?
+                }
+            } }
+            report.assert_ok()
+            // For `blood test --show-output`. Without the flag, tests that pass print nothing.
+            let _ = dbg(report.render_steps())
+        }
+    }
+}

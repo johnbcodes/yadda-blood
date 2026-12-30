@@ -1,0 +1,97 @@
+/// Libraries of steps: what people can write, and what each of it stands for.
+namespace yadda
+
+priv struct Signature<K> { priv text: str, priv label: str, priv key: Option<K> }
+
+/// Maps the wording of steps to keys, usually the variants of an enum. What a key does is up to the
+/// closure that runs the steps: its `match` has to cover every key.
+///
+/// Building one never fails. `yadda.new` reports what is wrong.
+pub struct Library<K> { priv language: Language, priv dictionary: Dictionary, priv signatures: Vec<Signature<K>> }
+
+pub fn Library.new<K>() -> Library<K> { Library { language: .English, dictionary: Dictionary.new(), signatures: [] } }
+
+/// Takes the terms in signatures from `dictionary`.
+pub fn Library.with_dictionary<K>(move l: Library<K>, move dictionary: Dictionary) -> Library<K> {
+    l.dictionary = dictionary
+    l
+}
+
+/// The language of the `given`, `when` and `then` that follow.
+pub fn Library.in_language<K>(move l: Library<K>, move language: Language) -> Library<K> {
+    l.language = language
+    l
+}
+
+/// Adds a step. `signature` is a regular expression that can hold terms, and it may match anywhere in
+/// a step. For several wordings of the same step, define each with the same key.
+pub fn Library.define<K>(move l: Library<K>, signature: str, move key: K) -> Library<K> {
+    l.signatures.push(Signature { text: signature.clone(), label: signature.clone(), key: .Some(key) })
+    l
+}
+
+/// Adds a step that starts with "Given", or another word that the language has for it.
+pub fn Library.given<K>(move l: Library<K>, signature: str, move key: K) -> Library<K> {
+    let words = l.language.words().given
+    l.add_after(words, "Given", signature, key)
+}
+
+/// Adds a step that starts with "When", or another word that the language has for it.
+pub fn Library.when<K>(move l: Library<K>, signature: str, move key: K) -> Library<K> {
+    let words = l.language.words().when
+    l.add_after(words, "When", signature, key)
+}
+
+/// Adds a step that starts with "Then", or another word that the language has for it.
+pub fn Library.then<K>(move l: Library<K>, signature: str, move key: K) -> Library<K> {
+    let words = l.language.words().then
+    l.add_after(words, "Then", signature, key)
+}
+
+/// Adds a step that does nothing yet. Reports count it as pending.
+pub fn Library.pending<K>(move l: Library<K>, signature: str) -> Library<K> {
+    l.signatures.push(Signature { text: signature.clone(), label: signature.clone(), key: .None })
+    l
+}
+
+priv fn Library.add_after<K>(move l: Library<K>, words: str, label: str, signature: str, move key: K) -> Library<K> {
+    let rest = signature.strip_prefix("^") ?? signature.clone()
+    let text = r"^\s*(?:"
+    text.push(words)
+    text.push(r")\s+")
+    text.push(rest)
+    l.signatures.push(Signature { text, label: "$label $rest", key: .Some(key) })
+    l
+}
+
+/// A step definition, ready to match.
+priv struct Macro<K> {
+    priv label: str,
+    priv library: u64,
+    priv matcher: regex.Matcher,
+    priv converters: Vec<Converter>,
+    /// The pattern without its expressions. The closer a step is to it, the better.
+    priv plain: str,
+    priv key: Option<K>,
+}
+
+priv fn compile_library<K: std.Copy + std.Storable>(l: Library<K>, index: u64, mut macros: Vec<Macro<K>>) fails { Error } {
+    l.dictionary.check()?
+    for i in 0..l.signatures.len() {
+        for j in 0..i {
+            if l.signatures[j].text == l.signatures[i].text { fail .DuplicateStep { signature: l.signatures[i].label.clone() } }
+        }
+        let whole = l.dictionary.expand(l.signatures[i].text)?
+        let matcher = try { regex.Matcher.compile(whole.pattern, budget: .Runtime)? } catch {
+            regex.Refused { why, .. } => fail .BadPattern { pattern: l.signatures[i].label.clone(), why: why.clone() }
+        }
+        macros.push(Macro {
+            label: l.signatures[i].label.clone()
+            library: index
+            matcher
+            converters: whole.converters.clone()
+            plain: plain_words(whole.pattern)
+            key: l.signatures[i].key.clone()
+        })
+    }
+}

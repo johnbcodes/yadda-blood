@@ -1,0 +1,114 @@
+/// Reads features written as GitHub-flavoured Markdown.
+namespace yadda
+
+priv struct MarkdownReader {
+    /// The character that the open fence is made of.
+    priv fence: Option<str> = .None,
+    priv in_comment: bool = false,
+    priv in_table: bool = false,
+}
+
+priv fn read_markdown(mut r: MarkdownReader, words: Keywords, line: str, number: u64, mut b: Builder) fails { Fault } {
+    let indent = indentation(line)
+    let text = trim(line)
+    if r.in_comment { r.in_comment = !text.contains("-->"); return }
+    if r.fence is .Some(mark) {
+        if fence_of(text) == .Some(mark.clone()) && text.count(mark) == text.len() {
+            r.fence = .None
+            return take_line(mut b, .Dash { indent }, number)?
+        }
+        return take_line(mut b, if text == "" { .Blank } else { .Text(line.clone()) }, number)?
+    }
+    if text.starts_with("<!--") { r.in_comment = !text.contains("-->"); return }
+    if read_annotation(text)? is .Some(a) { return take_line(mut b, a, number)? }
+    if text.starts_with("|") {
+        if r.in_table && is_table_rule(text) { return }
+        if !r.in_table {
+            r.in_table = true
+            take_line(mut b, .Dash { indent: 0 }, number)?
+        }
+        return take_line(mut b, .Text(decode_entities(inner_cells(text))), number)?
+    }
+    if r.in_table {
+        // A separator doesn't have to start with a border.
+        if is_table_rule(text) { return }
+        r.in_table = false
+        take_line(mut b, .Dash { indent: 0 }, number)?
+    }
+    if fence_of(text) is .Some(mark) {
+        r.fence = .Some(mark)
+        return take_line(mut b, .Dash { indent }, number)?
+    }
+    if text.starts_with(">") { return }
+    if text == "" { return take_line(mut b, .Blank, number)? }
+    if text.starts_with("#") {
+        let heading = trim(text[text.skip_bytes(0, { c => c == '#' })..text.len()])
+        return take_line(mut b, read_keyword(words, heading) ?? Line.Text(decode_entities(heading)), number)?
+    }
+    let is_item = (text.starts_with("-") || text.starts_with("*") || text.starts_with("+")) && space_at(text, 1) > 0
+    take_line(mut b, .Text(decode_entities(if is_item { trim(text[1..text.len()]) } else { line.clone() })), number)?
+}
+
+/// The character of the code fence that `text` starts with.
+priv fn fence_of(text: str) -> Option<str> {
+    if text.starts_with("```") { .Some("`") } else if text.starts_with("~~~") { .Some("~") } else { .None }
+}
+
+/// A row without its outer borders and the space next to them.
+priv fn inner_cells(row: str) -> str {
+    let s = row.strip_prefix("|") ?? row.clone()
+    s = s.strip_suffix("|") ?? s.clone()
+    trim(s)
+}
+
+/// Whether this is the line between the heading and the rows, such as `|---|:-:|`.
+priv fn is_table_rule(row: str) -> bool {
+    for cell in inner_cells(row).split("|") {
+        let c = trim(cell)
+        c = c.strip_prefix(":") ?? c.clone()
+        c = c.strip_suffix(":") ?? c.clone()
+        if c == "" || c.count("-") != c.len() { return false }
+    }
+    true
+}
+
+/// Decodes the entities that people write to keep Markdown from reading `<` and `&` as its own.
+priv fn decode_entities(text: str) -> str {
+    let out = ""
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) == '&' {
+            let end = text.find_byte_from(at, { c => c == ';' }) ?? text.len()
+            if end < text.len() {
+                if entity(text[at + 1..end]) is .Some(c) {
+                    out.push(text[kept..at])
+                    out.push(c)
+                    kept = end + 1
+                    at = kept
+                    continue
+                }
+            }
+        }
+        at += 1
+    }
+    out.push(text[kept..text.len()])
+    out
+}
+
+priv fn entity(name: str) -> Option<str> {
+    if name.starts_with("#") {
+        let hex = name.starts_with("#x") || name.starts_with("#X")
+        let digits = name[if hex { 2 } else { 1 }..name.len()]
+        if digits.starts_with("+") { return .None }
+        let code: Option<u64> = try std.num.parse_u64_radix(digits, if hex { 16 } else { 10 })
+        let .Some(n) = code else { return .None }
+        if n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF) { return .None }
+        return .Some(std.text.from_scalar(n.to_u32()))
+    }
+    let known = name.ascii_lower_str()
+    for (word, c) in [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'")] {
+        if known == word { return .Some(c.clone()) }
+    }
+    .None
+}

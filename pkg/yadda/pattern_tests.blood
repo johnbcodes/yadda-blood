@@ -1,0 +1,15 @@
+namespace yadda
+
+test "the plain words of a pattern" {
+    assert plain_words(r"given (\d+) (.*) patient(?:s{0,1})") == "given   patient"
+    assert plain_words(r"[Ss]etup a\s+new, user\.") == "etup anew user"
+    assert plain_words("(a)(b)") == "b"
+    assert plain_words("Дано (.+) раз") == "Дано  раз"
+}
+
+test "distances" {
+    assert distance("", "") == 0
+    assert distance("abc", "") == 3
+    assert distance("kitten", "sitting") == 3
+    assert distance("größe", "grösse") == 2
+}

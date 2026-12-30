@@ -1,0 +1,13 @@
+/// `yadda`: runs plain-language specifications by mapping their steps to code. A Blood take on
+/// https://github.com/acuminous/yadda.
+Package {
+    name: "yadda"
+    version: "0.1.0"
+    /// To find and read feature files.
+    caps: [.Fs]
+    deps: [Dep { name: "regex", source: .Blood }]
+    batches: [
+        Batch { name: "yadda", include: ["pkg/yadda/*.blood"], exclude: ["pkg/yadda/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/yadda/*_tests.blood"] }
+    ]
+}

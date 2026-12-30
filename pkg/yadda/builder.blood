@@ -1,0 +1,254 @@
+/// Puts lines together to a feature, and refuses those that are out of place.
+namespace yadda
+
+/// What the current line belongs to.
+@derive(Copy, Eq)
+priv enum Place {
+    /// Before the feature.
+    Start
+    /// Right in a feature or a rule.
+    Group
+    Background
+    Scenario
+    Examples
+}
+
+/// Where in a list of steps we are.
+@derive(Copy, Eq)
+priv enum Block {
+    /// Outside of a block. One can start only right under a step.
+    Outside { after_step: bool }
+    /// Right after the line that starts it.
+    Opened
+    Inside
+}
+
+/// Steps while they are read, of a scenario or a background.
+priv struct Steps {
+    priv steps: Vec<Step> = [],
+    priv block: Block = .Outside { after_step: false },
+    priv indent: u64 = 0,
+    /// Blank lines that only count if the block goes on after them.
+    priv blanks: u64 = 0,
+}
+
+/// A rule while it is read.
+priv struct OpenRule { priv title: str, priv annotations: Vec<Annotation>, priv description: Vec<str> = [], priv background: Vec<Step> = [], priv scenarios: Vec<Scenario> = [] }
+
+priv struct Builder {
+    priv pending: regex.Matcher,
+    priv only: regex.Matcher,
+    priv left: str,
+    priv right: str,
+    priv place: Place = .Start,
+    priv title: str = "",
+    priv annotations: Vec<Annotation> = [],
+    priv description: Vec<str> = [],
+    priv background: Vec<Step> = [],
+    priv scenarios: Vec<Scenario> = [],
+    priv rules: Vec<OpenRule> = [],
+    /// Annotations for whatever comes next.
+    priv notes: Vec<Annotation> = [],
+    /// After an annotation, only scenarios and rules may follow.
+    priv noted: bool = false,
+    priv steps: Steps = Steps {},
+    priv scenario: Scenario = Scenario { title: "", annotations: [], steps: [], line: 0 },
+    priv examples: Examples = Examples {},
+}
+
+priv fn builder(options: Options) -> Builder fails { ParseError } {
+    let w = options.language.words()
+    Builder { pending: mark_matcher(w.pending)?, only: mark_matcher(w.only)?, left: options.left.clone(), right: options.right.clone() }
+}
+
+priv fn mark_matcher(words: str) -> regex.Matcher fails { ParseError } { compile_words(words, r"(?i)^(?:", r")$")? }
+
+/// Whether one of `annotations` is the word that `m` matches. Names can't have spaces, so `_` and `-` stand for them.
+priv fn is_marked(m: regex.Matcher, annotations: Vec<Annotation>) -> bool {
+    for a in annotations {
+        if regex.is_match(m, a.name) || regex.is_match(m, a.name.replace("_", " ").replace("-", " ")) { return true }
+    }
+    false
+}
+
+priv fn unexpected(line: Line) -> Fault { Fault { why: "${line_name(line)} is unexpected at this time" } }
+
+/// Adds the next line of the feature.
+priv fn take_line(mut b: Builder, line: Line, number: u64) fails { Fault } {
+    match b.place {
+        .Start => b.on_start(line, number)?
+        .Group => b.on_group(line, number)?
+        .Background => {
+            if line is .Annotation(_) | .Scenario { .. } | .Rule { .. } {
+                b.steps.may_end(line)?
+                b.end_background()?
+                b.on_group(line, number)?
+            } else {
+                b.steps.on(line, number)?
+            }
+        }
+        .Scenario => {
+            if line is .Annotation(_) | .Scenario { .. } | .Rule { .. } {
+                b.steps.may_end(line)?
+                b.end_scenario()?
+                b.on_group(line, number)?
+            } else if line is .Examples {
+                b.steps.may_end(line)?
+                b.check_steps("Scenario")?
+                b.examples = Examples {}
+                b.place = .Examples
+            } else {
+                b.steps.on(line, number)?
+            }
+        }
+        .Examples => {
+            if take_table_line(mut b.examples, line, number)? {
+                b.end_scenario()?
+                b.on_group(line, number)?
+            }
+        }
+    }
+}
+
+priv fn Builder.on_start(mut b: Builder, line: Line, number: u64) fails { Fault } {
+    match line {
+        .Text(_) | .Blank => {}
+        .Annotation(a) => { annotate(mut b.notes, a); b.noted = true }
+        .Feature { title } => {
+            b.title = title.clone()
+            b.annotations = std.mem.take(mut b.notes)
+            b.enter_group()
+        }
+        // Without a feature around them, the first title is the feature's too.
+        .Rule { title } | .Scenario { title } => {
+            b.title = title.clone()
+            b.enter_group()
+            b.on_group(line, number)?
+        }
+        .Background { title } => {
+            if b.noted { fail unexpected(line) }
+            b.title = title.clone()
+            b.enter_group()
+            b.on_group(line, number)?
+        }
+        .Examples | .Dash { .. } => fail unexpected(line)
+    }
+}
+
+priv fn Builder.enter_group(mut b: Builder) {
+    b.place = .Group
+    b.noted = false
+}
+
+priv fn Builder.on_group(mut b: Builder, line: Line, number: u64) fails { Fault } {
+    match line {
+        .Blank => {}
+        .Text(text) if !b.noted => {
+            if b.rules.is_empty() { b.description.push(trim(text)) } else { b.rules[b.rules.len() - 1].description.push(trim(text)) }
+        }
+        .Annotation(a) => { annotate(mut b.notes, a); b.noted = true }
+        .Background { .. } if !b.noted => {
+            b.steps = Steps {}
+            b.place = .Background
+        }
+        .Scenario { title } => {
+            b.scenario = Scenario { title: title.clone(), annotations: std.mem.take(mut b.notes), steps: [], line: number }
+            b.steps = Steps {}
+            b.place = .Scenario
+        }
+        .Rule { title } => {
+            b.check_rule()?
+            b.rules.push(OpenRule { title: title.clone(), annotations: std.mem.take(mut b.notes) })
+            b.enter_group()
+        }
+        _ => fail unexpected(line)
+    }
+}
+
+priv fn Builder.check_rule(b: Builder) fails { Fault } {
+    if !b.rules.is_empty() && b.rules[b.rules.len() - 1].scenarios.is_empty() {
+        fail Fault { why: "Rule requires one or more scenarios" }
+    }
+}
+
+priv fn Builder.check_steps(b: Builder, what: str) fails { Fault } {
+    if b.steps.steps.is_empty() { fail Fault { why: "$what requires one or more steps" } }
+}
+
+priv fn Builder.end_background(mut b: Builder) fails { Fault } {
+    b.check_steps("Background")?
+    let steps = std.mem.take(mut b.steps.steps)
+    if b.rules.is_empty() { b.background = steps } else { b.rules[b.rules.len() - 1].background = steps }
+    b.place = .Group
+}
+
+/// Files the current scenario, or one for each row of its table.
+priv fn Builder.end_scenario(mut b: Builder) fails { Fault } {
+    b.check_steps("Scenario")?
+    let steps = b.background.clone()
+    if !b.rules.is_empty() { for s in b.rules[b.rules.len() - 1].background { steps.push(s.clone()) } }
+    for s in b.steps.steps { steps.push(s.clone()) }
+    let whole = Scenario { steps, ..b.scenario.clone() }
+    let done: Vec<Scenario> = if b.place == .Examples { expand_examples(b.examples, whole, b.left, b.right)? } else { [whole] }
+    let around = b.annotations.clone()
+    if !b.rules.is_empty() { for a in b.rules[b.rules.len() - 1].annotations { around.push(a.clone()) } }
+    for i in 0..done.len() {
+        done[i].pending = is_marked(b.pending, around) || is_marked(b.pending, done[i].annotations)
+        done[i].only = is_marked(b.only, around) || is_marked(b.only, done[i].annotations)
+    }
+    if b.rules.is_empty() { b.scenarios.append_move(move done) } else { b.rules[b.rules.len() - 1].scenarios.append_move(move done) }
+    b.place = .Group
+}
+
+/// The feature, once all lines are in.
+priv fn built(move b: Builder) -> Feature fails { Fault } {
+    match b.place {
+        .Start => fail Fault { why: "A feature must contain one or more scenarios" }
+        .Scenario | .Examples => b.end_scenario()?
+        .Group | .Background => {}
+    }
+    b.check_rule()?
+    if b.scenarios.is_empty() && b.rules.is_empty() { fail Fault { why: "Feature requires one or more scenarios" } }
+    let rules = [Rule { title: r.title.clone(), annotations: r.annotations.clone(), description: r.description.clone(), scenarios: r.scenarios.clone() } for r in b.rules]
+    Feature { title: b.title.clone(), annotations: b.annotations.clone(), description: b.description.clone(), scenarios: b.scenarios.clone(), rules }
+}
+
+/// Whether the steps may end with this line. Right after a block starts, they may not.
+priv fn Steps.may_end(s: Steps, line: Line) fails { Fault } {
+    if s.block == .Opened { fail unexpected(line) }
+}
+
+priv fn Steps.on(mut s: Steps, line: Line, number: u64) fails { Fault } {
+    match line {
+        .Text(text) => {
+            if s.block is .Outside { .. } {
+                s.steps.push(Step { text: trim(text), line: number })
+                s.block = .Outside { after_step: true }
+                return
+            }
+            let .Some(kept) = dedent(text, s.indent) else { fail Fault { why: "Indentation error" } }
+            s.add_blanks()
+            s.append(kept)
+            s.block = .Inside
+        }
+        .Blank => if !(s.block is .Outside { .. }) { s.blanks += 1 }
+        .Dash { indent } => match s.block {
+            .Outside { after_step: true } => { s.block = .Opened; s.indent = indent }
+            .Inside => { s.add_blanks(); s.block = .Outside { after_step: false } }
+            _ => fail unexpected(line)
+        }
+        _ => fail unexpected(line)
+    }
+}
+
+/// Adds a line to the step above the block.
+priv fn Steps.append(mut s: Steps, text: str) {
+    let last = s.steps.len() - 1
+    s.steps[last].text.push("\n")
+    s.steps[last].text.push(text)
+}
+
+priv fn Steps.add_blanks(mut s: Steps) {
+    for _i in 0..s.blanks { s.append("") }
+    s.blanks = 0
+}

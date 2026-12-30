@@ -1,0 +1,154 @@
+/// What a step receives for each part of its text, and how that text is converted.
+namespace yadda
+
+/// A table given to a step as a multiline block.
+@derive(Eq, Show)
+pub struct Table {
+    pub columns: Vec<str>,
+    /// Each row has one cell per column.
+    pub rows: Vec<Vec<str>>,
+}
+
+/// The cell of row `row` in the column called `column`.
+pub fn Table.cell(t: Table, row: u64, column: str) -> Option<str> {
+    if row >= t.rows.len() { return .None }
+    for i in 0..t.columns.len() {
+        if t.columns[i] == column { return .Some(t.rows[row][i].clone()) }
+    }
+    .None
+}
+
+@derive(Eq, Show)
+pub enum Value {
+    /// An optional group of the pattern that took no part in the match.
+    Absent
+    Text(str)
+    Int(i64)
+    Float(f64)
+    Date(std.time.Date)
+    Time(std.time.Timestamp)
+    List(Vec<str>)
+    Table(Table)
+    /// For converters of your own that make several values of one term.
+    Many(Vec<Value>)
+}
+
+/// Turns what one or more groups of a pattern matched into a `Value`.
+@derive(Copy)
+pub enum Converter {
+    /// The text as it is. What terms without converters use.
+    Text
+    Int
+    Float
+    /// `2015-07-24`
+    Date
+    /// `2015-07-24T09:23:31.283Z`
+    Time
+    /// One item per line.
+    List
+    Table
+    /// Your own. `run` gets the text of `groups` groups and returns a value, or says what is wrong.
+    Custom { groups: u64, run: fn(Vec<str>) -> Result<Value, str> }
+}
+
+/// How many groups of the pattern this takes.
+pub fn Converter.groups(c: Converter) -> u64 {
+    if c is .Custom { groups, .. } { groups } else { 1 }
+}
+
+/// Converts `parts`, which has `c.groups()` entries, or says why it can't.
+pub fn Converter.convert(c: Converter, parts: Vec<str>) -> Result<Value, str> {
+    if c is .Custom { run, .. } { return run(parts).clone() }
+    let text: str = parts[0].clone()
+    match c {
+        .Text => .Ok(.Text(text))
+        .Int => {
+            let n: Option<i64> = try std.num.parse_i64(text)
+            if n is .Some(n) { .Ok(.Int(n)) } else { .Err("Cannot convert [$text] to an integer") }
+        }
+        .Float => match try std.num.parse_f64(text) {
+            .Ok(n) => .Ok(.Float(n))
+            .Err(_) => .Err("Cannot convert [$text] to a float")
+        }
+        .Date => match try std.time.parse_date(text) {
+            .Ok(d) => .Ok(.Date(d))
+            .Err(_) => .Err("Cannot convert [$text] to a date")
+        }
+        .Time => match try std.time.parse_rfc3339(text) {
+            .Ok(t) => .Ok(.Time(t))
+            .Err(_) => .Err("Cannot convert [$text] to a time")
+        }
+        .List => .Ok(.List(text.split("\n")))
+        .Table => match try parse_table(text) {
+            .Ok(t) => .Ok(.Table(t))
+            .Err(e) => .Err(e.why.clone())
+        }
+        .Custom { .. } => .Err("unreachable")
+    }
+}
+
+priv struct BadTable { why: str }
+
+/// The cells of a row, without outer borders. `|` and `┆` both separate.
+priv fn table_cells(row: str) -> Vec<str> {
+    let cells: Vec<str> = []
+    let start = border_at(row, 0)
+    let at = start
+    while at < row.len() {
+        let width = border_at(row, at)
+        if width == 0 { at += 1; continue }
+        cells.push(row[start..at].clone())
+        at += width
+        start = at
+        if at == row.len() { return cells }
+    }
+    cells.push(row[start..row.len()].clone())
+    cells
+}
+
+/// Reads a heading row and the rows under it. With a dashed line right under the heading, dashed
+/// lines separate the rows, and a row may take several lines.
+priv fn parse_table(text: str) -> Table fails { BadTable } {
+    let lines = text.split("\n")
+    let columns: Vec<str> = []
+    let indents: Vec<u64> = []
+    // Where each heading's cells go: two columns of the same name become one.
+    let slots: Vec<u64> = []
+    for cell in table_cells(lines[0]) {
+        let name = trim(cell)
+        slots.push(slot_of(mut columns, name))
+        indents.push(indentation(cell))
+    }
+    let is_border = [dashes_at(line, border_at(line, 0)) for line in lines]
+    let multiline = lines.len() > 1 && is_border[1]
+    let rows: Vec<Vec<Vec<str>>> = []
+    let fresh = true
+    for i in 1..lines.len() {
+        if is_border[i] {
+            if !multiline { fail BadTable { why: "Dashes are unexpected at this time" } }
+            fresh = true
+            continue
+        }
+        if fresh || !multiline {
+            rows.push([[] for _c in columns])
+            fresh = false
+        }
+        let cells = table_cells(lines[i])
+        if cells.len() > slots.len() {
+            fail BadTable { why: "Expected at most ${slots.len()} cells but found ${cells.len()}" }
+        }
+        let last = rows.len() - 1
+        for c in 0..cells.len() {
+            let .Some(cell) = dedent(cells[c], indents[c]) else { fail BadTable { why: "Indentation error" } }
+            rows[last][slots[c]].push(cell)
+        }
+    }
+    Table { columns, rows: [[std.text.join(cell, "\n") for cell in row] for row in rows] }
+}
+
+/// The index of `name` in `names`, adding it if it's new.
+priv fn slot_of(mut names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    names.push(name.clone())
+    names.len() - 1
+}

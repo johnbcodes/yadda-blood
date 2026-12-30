@@ -1,0 +1,173 @@
+/// The words that features and steps are written in.
+namespace yadda
+
+/// The words of a language, as patterns. They can hold choices, but no groups that capture.
+@derive(Eq)
+pub struct Words {
+    pub feature: str,
+    /// Without it, features can't have rules.
+    pub rule: Option<str> = .None,
+    pub scenario: str,
+    pub background: str,
+    pub examples: str,
+    pub pending: str,
+    pub only: str,
+    pub given: str,
+    pub when: str,
+    pub then: str,
+}
+
+pub enum Language {
+    Chinese, Dutch, English, French, German, Norwegian, Pirate, Polish, Portuguese, Russian, Spanish, Ukrainian
+    Custom { words: Words }
+}
+
+pub fn Language.words(l: Language) -> Words {
+    match l {
+        .Chinese => Words {
+            feature: "[Ff]eature|功能"
+            rule: .Some("[Rr]ule|规则")
+            scenario: "[Ss]cenario|[Ss]cenario [Oo]utline|场景|剧本|(?:场景|剧本)?大纲"
+            background: "[Bb]ackground|背景|前提"
+            examples: "[Ee]xamples|[Ww]here|例子|示例|举例|样例"
+            pending: "[Pp]ending|[Tt]odo|待定|待做|待办|暂停|暂缓"
+            only: "[Oo]nly|仅仅?"
+            given: "[Gg]iven|[Ww]ith|[Aa]nd|[Bb]ut|[Ee]xcept|假如|假设|假定|并且|而且|同时|但是"
+            when: "[Ww]hen|[Ii]f|[Aa]nd|[Bb]ut|当|如果|并且|而且|同时|但是"
+            then: "[Tt]hen|[Ee]xpect|[Aa]nd|[Bb]ut|那么|期望|并且|而且|同时|但是"
+        }
+        .Dutch => Words {
+            feature: "[Ff]eature|[Ff]unctionaliteit|[Ee]igenschap"
+            rule: .Some("[Rr]egel")
+            scenario: "[Ss]cenario|[Gg]eval"
+            background: "[Aa]chtergrond"
+            examples: "[Vv]oorbeelden?"
+            pending: "[Tt]odo|[Mm]oet nog"
+            only: "[Aa]lleen"
+            given: r"[Ss]tel|[Gg]egeven(?:\sdat)?|[Ee]n|[Mm]aar"
+            when: "[Aa]ls|[Ww]anneer|[Ee]n|[Mm]aar"
+            then: "[Dd]an|[Vv]ervolgens|[Ee]n|[Mm]aar"
+        }
+        .English => Words {
+            feature: "[Ff]eature"
+            rule: .Some("[Rr]ule")
+            scenario: "[Ss]cenario|[Ss]cenario [Oo]utline"
+            background: "[Bb]ackground"
+            examples: "[Ee]xamples|[Ww]here"
+            pending: "[Pp]ending|[Tt]odo"
+            only: "[Oo]nly"
+            given: "[Gg]iven|[Ww]ith|[Aa]nd|[Bb]ut|[Ee]xcept"
+            when: "[Ww]hen|[Ii]f|[Aa]nd|[Bb]ut"
+            then: "[Tt]hen|[Ee]xpect|[Aa]nd|[Bb]ut"
+        }
+        .French => Words {
+            feature: "[Ff]onctionnalité"
+            rule: .Some("[Rr]ègle")
+            scenario: "[Ss]cénario|[Pp]lan [Dd]u [Ss]cénario"
+            background: "[Cc]ontexte"
+            examples: "[Ee]xemples|[Ee]xemple|[Oo][uù]"
+            pending: "[Ee]n attente|[Ee]n cours|[Tt]odo"
+            only: "[Ss]eulement"
+            given: "[Ss]oit|[ÉéEe]tant données|[ÉéEe]tant donnée|[ÉéEe]tant donnés|[ÉéEe]tant donné|[Aa]vec|[Ee]t|[Mm]ais|[Aa]ttendre"
+            when: "[Qq]uand|[Ll]orsqu'|[Ll]orsque|[Ss]i|[Ee]t|[Mm]ais"
+            then: "[Aa]lors|[Aa]ttendre|[Ee]t|[Mm]ais"
+        }
+        .German => Words {
+            feature: "[Ff]unktionalität|[Ff]eature|[Aa]spekt|[Uu]secase|[Aa]nwendungsfall"
+            rule: .Some("[Rr]egel")
+            scenario: "[Ss]zenario|[Ss]zenario(?: g|G)rundriss|[Gg]eschehnis"
+            background: "[Gg]rundlage|[Hh]intergrund|[Ss]etup|[Vv]orausgesetzt"
+            examples: "[Bb]eispiele?"
+            pending: "[Tt]odo|[Oo]ffen"
+            only: "[Nn]ur|[Ee]inzig"
+            given: "[Aa]ngenommen|[Gg]egeben(?: sei(?:en)?)?|[Mm]it|[Uu]nd|[Aa]ber|[Aa]ußer"
+            when: "[Ww]enn|[Ff]alls|[Uu]nd|[Aa]ber"
+            then: "[Dd]ann|[Ff]olglich|[Aa]ußer|[Uu]nd|[Aa]ber"
+        }
+        .Norwegian => Words {
+            feature: "[Ee]genskap"
+            rule: .Some("[Rr]egel")
+            scenario: "[Ss]cenario"
+            background: "[Bb]akgrunn"
+            examples: "[Ee]ksempler"
+            pending: "[Aa]vventer"
+            only: "[Bb]are"
+            given: "[Gg]itt|[Mm]ed|[Oo]g|[Mm]en|[Uu]nntatt"
+            when: "[Nn]år|[Oo]g|[Mm]en"
+            then: "[Ss]å|[Ff]orvent|[Oo]g|[Mm]en"
+        }
+        .Pirate => Words {
+            feature: "[Tt]ale|[Yy]arn"
+            rule: .Some("[Cc]ode|[Ee]dict")
+            scenario: "[Aa]dventure|[Ss]ortie"
+            background: "[Aa]ftground"
+            examples: "[Ww]herest"
+            pending: "[Bb]rig"
+            only: "[Bb]lack [Ss]pot"
+            given: "[Gg]iveth|[Ww]ith|[Aa]nd|[Bb]ut|[Ee]xcept"
+            when: "[Ww]hence|[Ii]f|[Aa]nd|[Bb]ut"
+            then: "[Tt]hence|[Ee]xpect|[Aa]nd|[Bb]ut"
+        }
+        .Polish => Words {
+            feature: "[Ww]łaściwość|[Ff]unkcja|[Aa]spekt|[Pp]otrzeba [Bb]iznesowa"
+            rule: .Some("[Zz]asada|[Rr]eguła")
+            scenario: "[Ss]cenariusz|[Ss]zablon [Ss]cenariusza"
+            background: "[Zz]ałożenia"
+            examples: "[Pp]rzykłady"
+            pending: "[Oo]czekujący|[Nn]iezweryfikowany|[Tt]odo"
+            only: "[Tt]ylko"
+            given: "[Zz]akładając|[Mm]ając|[Oo]raz|[Ii]|[Aa]le"
+            when: "[Jj]eżeli|[Jj]eśli|[Gg]dy|[Kk]iedy|[Oo]raz|[Ii]|[Aa]le"
+            then: "[Ww]tedy|[Oo]raz|[Ii]|[Aa]le"
+        }
+        .Portuguese => Words {
+            feature: "[Ff]uncionalidade|[Cc]aracter[íi]stica"
+            rule: .Some("[Rr]egra")
+            scenario: "[Cc]en[aá]rio|[Cc]aso"
+            background: "[Ff]undo"
+            examples: "[Ee]xemplos|[Ee]xemplo"
+            pending: "[Pp]endente"
+            only: "[Ss][óo]"
+            given: "[Ss]eja|[Ss]ejam|[Dd]ado|[Dd]ada|[Dd]ados|[Dd]adas|[Ee]|[Mm]as"
+            when: "[Qq]uando|[Ss]e|[Qq]ue|[Ee]|[Mm]as"
+            then: "[Ee]nt[aã]o|[Ee]|[Mm]as"
+        }
+        .Russian => Words {
+            feature: "[Фф]ункция|[Фф]ункционал|[Сс]войство"
+            rule: .Some("[Пп]равило")
+            scenario: "Сценарий"
+            background: "[Пп]редыстория|[Кк]онтекст"
+            examples: "Примеры?"
+            pending: "[Ww]ip|[Tt]odo"
+            only: "Только"
+            given: r"(?:[Дд]опустим|[Дд]ано|[Пп]усть|[Ии]|[Нн]о)(?:\s[Яя])?"
+            when: r"(?:[Ее]сли|[Кк]огда|[Ии]|[Нн]о)(?:\s[Яя])?"
+            then: r"(?:[Тт]о|[Тт]огда|[Ии]|[Нн]о)(?:\s[Яя])?"
+        }
+        .Spanish => Words {
+            feature: "[Ff]uncionalidad|[Cc]aracterística"
+            rule: .Some("[Rr]egla")
+            scenario: "[Ee]scenario|[Cc]aso"
+            background: "[Ff]ondo"
+            examples: "[Ee]jemplos|[Ee]jemplo"
+            pending: "[Pp]endiente"
+            only: "[Ss]ólo"
+            given: "[Ss]ea|[Ss]ean|[Dd]ado|[Dd]ada|[Dd]ados|[Dd]adas"
+            when: "[Cc]uando|[Ss]i|[Qq]ue"
+            then: "[Ee]ntonces"
+        }
+        .Ukrainian => Words {
+            feature: "[Фф]ункція|[Фф]ункціонал|[Пп]отреба|[Аа]спект|[Оо]собливість|[Вв]ластивість"
+            rule: .Some("[Пп]равило")
+            scenario: "[Сс]ценарій|[Шш]аблон"
+            background: "[Кк]онтекст"
+            examples: "[Пп]риклади"
+            pending: "[Нн]еперевірений|[Чч]екаючий|[Pp]ending|[Tt]odo"
+            only: "[Тт]ільки"
+            given: "[Дд]ано|[Пп]ри|[Нн]ехай|[Іі]|[Тт]а|[Аа]ле"
+            when: "[Яя]кщо|[Дд]е|[Кк]оли|[Іі]|[Тт]а|[Аа]ле"
+            then: "[Тт]оді|[Іі]|[Тт]а|[Аа]ле"
+        }
+        .Custom { words } => words.clone()
+    }
+}

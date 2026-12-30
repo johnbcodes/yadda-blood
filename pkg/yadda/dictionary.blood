@@ -1,0 +1,161 @@
+/// Named terms that signatures can use in place of patterns.
+namespace yadda
+
+/// What is wrong with a library or a dictionary.
+@derive(Eq, Show)
+pub enum Error {
+    DuplicateTerm { term: str }
+    DuplicateStep { signature: str }
+    /// A term made of other terms has converters of its own.
+    ConverterOnTerms { term: str }
+    /// The converters of a term don't take as many groups as its pattern has.
+    ConverterCount { term: str, groups: u64, taken: u64 }
+    Circular { terms: Vec<str> }
+    DifferentPrefixes { left: str, right: str }
+    BadPattern { pattern: str, why: str }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .DuplicateTerm { term } => "Duplicate term: [$term]"
+        .DuplicateStep { signature } => "Duplicate step: [$signature]"
+        .ConverterOnTerms { term } => "Expandable terms cannot use converters: [$term]"
+        .ConverterCount { term, groups, taken } => "Wrong number of converters for: [$term]. They take $taken groups, but its pattern has $groups"
+        .Circular { terms } => "Circular Definition: [${std.text.join(terms, ", ")}]"
+        .DifferentPrefixes { left, right } => "Cannot merge dictionaries with different prefixes: [$left] and [$right]"
+        .BadPattern { pattern, why } => "Bad pattern: [$pattern]: $why"
+    }
+}
+
+priv struct Definition { name: str, pattern: str, converters: Vec<Converter> }
+
+/// Terms for signatures: with `gender` defined as `(male|female)`, the signature `a $gender
+/// patient` matches both. A term that isn't defined matches anything, as `(.+)`.
+///
+/// Building one never fails. `check`, and `yadda.new`, report the first thing that is wrong.
+pub struct Dictionary { priv prefix: str, priv terms: Vec<Definition>, priv fault: Option<Error> }
+
+pub fn Dictionary.new() -> Dictionary { Dictionary.with_prefix("$$") }
+
+/// A dictionary whose terms start with `prefix` in place of `$`.
+pub fn Dictionary.with_prefix(prefix: str) -> Dictionary requires prefix.len() > 0 {
+    Dictionary { prefix: prefix.clone(), terms: [], fault: .None }
+}
+
+/// Defines a term as a pattern, or as a text with other terms. Steps get the text as it is.
+pub fn Dictionary.define(move d: Dictionary, term: str, pattern: str) -> Dictionary {
+    d.define_as(term, pattern, [])
+}
+
+/// Defines a term as a pattern whose groups go through `converters`.
+pub fn Dictionary.define_as(move d: Dictionary, term: str, pattern: str, move converters: Vec<Converter>) -> Dictionary {
+    if d.fault is .None {
+        try { check_term(d, term, pattern, converters)? } catch { e => d.fault = .Some(e.clone()) }
+    }
+    d.terms.push(Definition { name: term.clone(), pattern: pattern.clone(), converters })
+    d
+}
+
+priv fn check_term(d: Dictionary, term: str, pattern: str, converters: Vec<Converter>) fails { Error } {
+    if d.lookup(term) is .Some(_) { fail .DuplicateTerm { term: term.clone() } }
+    if !terms(pattern, d.prefix).is_empty() {
+        if !converters.is_empty() { fail .ConverterOnTerms { term: term.clone() } }
+        return
+    }
+    let groups = count_groups(pattern)?
+    let taken: u64 = 0
+    for c in converters { taken += c.groups() }
+    if !converters.is_empty() && taken != groups { fail .ConverterCount { term: term.clone(), groups, taken } }
+}
+
+/// The terms of both. They need the same prefix, and no term may be in both.
+pub fn Dictionary.merge(move d: Dictionary, move other: Dictionary) -> Dictionary {
+    if d.fault is .None {
+        if other.fault is .Some(e) {
+            d.fault = .Some(e.clone())
+        } else if d.prefix != other.prefix {
+            d.fault = .Some(.DifferentPrefixes { left: d.prefix.clone(), right: other.prefix.clone() })
+        }
+    }
+    let merged = d
+    for t in move other.terms { merged = merged.define_as(t.name, t.pattern, t.converters.clone()) }
+    merged
+}
+
+/// Fails if anything is wrong with the definitions so far.
+pub fn Dictionary.check(d: Dictionary) fails { Error } {
+    if d.fault is .Some(e) { fail e.clone() }
+    for t in d.terms { let _ = d.expand("${d.prefix}${t.name}")? }
+}
+
+/// A signature with its terms replaced by their patterns.
+pub struct Expansion { pub pattern: str, pub converters: Vec<Converter> }
+
+/// Replaces every term in `signature` by its pattern.
+pub fn Dictionary.expand(d: Dictionary, signature: str) -> Expansion fails { Error } {
+    d.expand_within(signature, [])?
+}
+
+priv fn Dictionary.expand_within(d: Dictionary, text: str, seen: Vec<str>) -> Expansion fails { Error } {
+    let out = Expansion { pattern: "", converters: [] }
+    let at: u64 = 0
+    for t in terms(text, d.prefix) {
+        out.add_plain(text[at..t.from])
+        at = t.to
+        let name: str = text[t.from + d.prefix.len()..t.to].clone()
+        if seen.contains(name) { fail .Circular { terms: seen.clone() } }
+        let .Some(i) = d.lookup(name) else {
+            out.pattern.push("(.+)")
+            out.converters.push(.Text)
+            continue
+        }
+        if d.terms[i].converters.is_empty() {
+            let inner = seen.clone()
+            inner.push(name)
+            let sub = d.expand_within(d.terms[i].pattern, inner)?
+            out.pattern.push(sub.pattern)
+            for c in sub.converters { out.converters.push(c) }
+        } else {
+            out.pattern.push(d.terms[i].pattern)
+            for c in d.terms[i].converters { out.converters.push(c) }
+        }
+    }
+    out.add_plain(text[at..text.len()])
+    out
+}
+
+/// Adds text without terms. Each of its groups is passed on as text.
+priv fn Expansion.add_plain(mut e: Expansion, text: str) {
+    e.pattern.push(text)
+    for _g in 0..plain_groups(text) { e.converters.push(.Text) }
+}
+
+/// The groups that `text` opens. Unlike `count_groups`, this works on part of a pattern.
+priv fn plain_groups(text: str) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    let in_set = false
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '\\' { at += 2; continue }
+        if in_set {
+            if b == ']' { in_set = false }
+        } else if b == '[' {
+            in_set = true
+        } else if b == '(' {
+            let named = text.matches_at(at, "(?P<") || (text.matches_at(at, "(?<") && !text.matches_at(at, "(?<=") && !text.matches_at(at, "(?<!"))
+            if named || !text.matches_at(at, "(?") { count += 1 }
+        }
+        at += 1
+    }
+    count
+}
+
+priv fn count_groups(pattern: str) -> u64 fails { Error } {
+    try { group_count(pattern)? } catch { regex.Refused { why, .. } => fail .BadPattern { pattern: pattern.clone(), why: why.clone() } }
+}
+
+priv fn Dictionary.lookup(d: Dictionary, name: str) -> Option<u64> {
+    for i in 0..d.terms.len() { if d.terms[i].name == name { return .Some(i) } }
+    .None
+}

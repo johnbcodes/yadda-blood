@@ -1,0 +1,161 @@
+/// Example tables: each row makes a scenario.
+namespace yadda
+
+@derive(Copy, Eq)
+priv enum TablePlace {
+    /// Before the heading. There may be one border above it.
+    Start { bordered: bool }
+    /// Right after the heading. A border here means that rows can take several lines.
+    Heading { bordered: bool }
+    Rows
+    /// After a row's annotation, only a row may follow.
+    NotedRow
+    /// Between rows that can take several lines.
+    Gap { noted: bool, first: bool }
+    LongRow
+    End
+}
+
+priv struct Column { priv name: str, priv indent: u64, priv at: u64 }
+
+priv struct Row { priv annotations: Vec<Annotation>, priv cells: Vec<Vec<str>>, priv line: u64 }
+
+priv struct Examples {
+    priv place: TablePlace = .Start { bordered: false },
+    priv columns: Vec<Column> = [],
+    priv rows: Vec<Row> = [],
+    priv notes: Vec<Annotation> = [],
+}
+
+/// Takes a line of the table, or returns `true` if the line comes after it.
+priv fn take_table_line(mut e: Examples, line: Line, number: u64) -> bool fails { Fault } {
+    let place = e.place
+    match line {
+        .Text(text) => match place {
+            .Start { bordered } => { e.read_heading(text); e.place = .Heading { bordered } }
+            .Heading { .. } | .Rows | .NotedRow => { e.start_row(text, number)?; e.place = .Rows }
+            .Gap { .. } => { e.start_row(text, number)?; e.place = .LongRow }
+            .LongRow => e.add_cells(text)?
+            .End => fail unexpected(line)
+        }
+        .Dash { .. } => match place {
+            .Start { bordered: false } => e.place = .Start { bordered: true }
+            .Heading { .. } => e.place = .Gap { noted: false, first: true }
+            .Rows => e.place = .End
+            .Gap { noted: false, first } => e.place = .Gap { noted: false, first }
+            .LongRow => e.place = .Gap { noted: false, first: false }
+            _ => fail unexpected(line)
+        }
+        .Blank => match place {
+            .Start { bordered: false } | .Heading { bordered: false } | .End => {}
+            .Rows | .LongRow | .Gap { noted: false, first: false } => e.place = .End
+            _ => fail unexpected(line)
+        }
+        .Annotation(a) => match place {
+            .Heading { .. } | .Rows | .NotedRow => { annotate(mut e.notes, a); e.place = .NotedRow }
+            .Gap { first, .. } => { annotate(mut e.notes, a); e.place = .Gap { noted: true, first } }
+            .End => { e.check()?; return true }
+            _ => fail unexpected(line)
+        }
+        .Scenario { .. } | .Rule { .. } if place == .End => { e.check()?; return true }
+        _ => fail unexpected(line)
+    }
+    false
+}
+
+/// The cells of `row`, borders included: `| a |` has three, and the outer ones are blank.
+priv fn split_row(row: str) -> Vec<str> { row.split(if row.contains("┆") { "┆" } else { "|" }) }
+
+priv fn Examples.read_heading(mut e: Examples, text: str) {
+    let at: u64 = 1
+    for cell in split_row(text) {
+        let indent = indentation(cell)
+        e.columns.push(Column { name: trim(cell), indent, at: at + indent })
+        at += cell.char_count() + 1
+    }
+}
+
+priv fn Examples.start_row(mut e: Examples, text: str, number: u64) fails { Fault } {
+    e.rows.push(Row { annotations: std.mem.take(mut e.notes), cells: [[] for _c in e.columns], line: number })
+    e.add_cells(text)?
+}
+
+priv fn Examples.add_cells(mut e: Examples, text: str) fails { Fault } {
+    let cells = split_row(text)
+    if cells.len() != e.columns.len() {
+        fail Fault { why: "Incorrect number of fields in example table. Expected ${e.columns.len()} but found ${cells.len()}" }
+    }
+    let last = e.rows.len() - 1
+    for i in 0..cells.len() {
+        let .Some(cell) = dedent(cells[i], e.columns[i].indent) else { fail Fault { why: "Indentation error" } }
+        e.rows[last].cells[i].push(cell)
+    }
+}
+
+priv fn Examples.check(e: Examples) fails { Fault } {
+    if e.columns.is_empty() { fail Fault { why: "Examples table requires one or more headings" } }
+    if e.rows.is_empty() { fail Fault { why: "Examples table requires one or more rows" } }
+}
+
+/// `scenario` once for each row, with the row's cells in place of the column names.
+priv fn expand_examples(e: Examples, scenario: Scenario, left: str, right: str) -> Vec<Scenario> fails { Fault } {
+    e.check()?
+    let all: Vec<Scenario> = []
+    for i in 0..e.rows.len() {
+        let values: Vec<(str, str)> = []
+        for c in 0..e.columns.len() {
+            // Outer borders leave columns without a name.
+            if e.columns[c].name != "" {
+                values.push((e.columns[c].name.clone(), trim_right(std.text.join(e.rows[i].cells[c], "\n"))))
+            }
+        }
+        for column in e.columns {
+            values.push(("${column.name}.index", "${i + 1}"))
+            values.push(("${column.name}.start.line", "${e.rows[i].line}"))
+            values.push(("${column.name}.start.column", "${column.at}"))
+        }
+        let annotations = e.rows[i].annotations.clone()
+        for a in scenario.annotations { annotate(mut annotations, a) }
+        all.push(Scenario {
+            title: fill(scenario.title, values, left, right)
+            annotations
+            steps: [Step { text: fill(s.text, values, left, right), line: s.line } for s in scenario.steps]
+            line: scenario.line
+        })
+    }
+    all
+}
+
+/// Replaces `[name]` by its value, for each of `values` in turn. There may be space around the name.
+priv fn fill(text: str, values: Vec<(str, str)>, left: str, right: str) -> str {
+    let s = text.clone()
+    // Most steps have no placeholders.
+    if !s.contains(left) { return s }
+    for v in values { s = fill_one(s, v, left, right) }
+    s
+}
+
+priv fn fill_one(text: str, entry: (str, str), left: str, right: str) -> str {
+    let (name, value) = (entry.0.clone(), entry.1.clone())
+    let out = ""
+    let kept: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if text.matches_at(at, left) {
+            let start = skip_space(text, at + left.len())
+            if text.matches_at(start, name) {
+                let end = skip_space(text, start + name.len())
+                if text.matches_at(end, right) {
+                    out.push(text[kept..at])
+                    out.push(value)
+                    kept = end + right.len()
+                    at = kept
+                    continue
+                }
+            }
+        }
+        at += 1
+    }
+    out.push(text[kept..text.len()])
+    out
+}

@@ -1,0 +1,140 @@
+namespace yadda
+
+@derive(Copy, Eq, Show)
+enum Key { One, Two, Three }
+
+priv fn why_not(y: Yadda<Key>, steps: [str]) -> str { match try y.validate(steps) { .Ok(_) => "", .Err(e) => e.report } }
+
+priv fn fault(l: Library<Key>) -> str { match try new([l.clone()]) { .Ok(_) => "", .Err(e) => e.message() } }
+
+/// The keys that `steps` run, in order.
+priv fn keys(y: Yadda<Key>, steps: [str]) -> Vec<Key> fails { Invalid } {
+    let seen: Vec<Key> = []
+    y.run(steps) { k, _args => seen.push(k) }?
+    seen
+}
+
+@derive(Copy, Show)
+struct Broken { n: u64 }
+
+test "steps run in order, from any library" {
+    let y = new([Library.new<Key>().define("Blah blah blah", .One), Library.new<Key>().define("Whatever", .Two)])?
+    assert keys(y, ["Blah blah blah", "Whatever", "Blah blah blah"])? == [.One, .Two, .One]
+}
+
+test "a scenario with bad steps doesn't start" {
+    let y = new([Library.new<Key>().define("This is defined", .One).define("[Tt]his is ambiguous", .Two).define("[tT]his is ambiguous", .Three)])?
+    let ran: u64 = 0
+    let r = try y.run(["This is defined", "This is undefined", "This is ambiguous"]) { _k, _args => ran += 1 }
+    assert ran == 0
+    assert r.is_err()
+    assert why_not(y, ["This is defined", "This is undefined", "This is ambiguous"]) == "Scenario cannot be interpreted
+This is defined
+This is undefined <-- Undefined Step
+This is ambiguous <-- Ambiguous Step (Patterns [[Tt]his is ambiguous, [tT]his is ambiguous] are all equally good candidates)"
+}
+
+test "the library of the step before wins a tie" {
+    let left = Library.new<Key>().define("Library 1", .One).define("[Tt]his is ambiguous", .One)
+    let right = Library.new<Key>().define("Library 2", .Two).define("[tT]his is ambiguous", .Two)
+    let y = new([left, right])?
+    assert keys(y, ["Library 1", "This is ambiguous"])? == [.One, .One]
+    assert keys(y, ["Library 2", "This is ambiguous"])? == [.Two, .Two]
+    // Each run starts afresh.
+    assert why_not(y, ["This is ambiguous"]).contains("Ambiguous Step")
+}
+
+test "the closest definition wins" {
+    let y = new([Library.new<Key>()
+        .define(r"given (\d+) (.*) (?:patient|patients)", .Three)
+        .define(r"given 1 (.*) patient", .One)
+        .define(r"given (\d+) (.*) patient(?:s{0,1})", .Two)])?
+    assert keys(y, ["given 1 male patient"])? == [.One]
+}
+
+test "terms tell definitions apart" {
+    let d = Dictionary.new().define("gender", "(male|female)").define("speciality", "(cardio|elderly care)")
+    let y = new([Library.new<Key>().with_dictionary(d).define(r"Given a $gender patient called $name", .One).define(r"Given a $speciality patient called $name", .Two)])?
+    let names: Vec<str> = []
+    y.run(["Given a female patient called Carol", "Given a cardio patient called Bobby"]) { k, args => {
+        names.push("$k ${args.text(1)?}")
+    } }?
+    assert names == ["Key.One Carol", "Key.Two Bobby"]
+}
+
+test "values are converted, and optional groups can be absent" {
+    let d = Dictionary.new().define_as("n", r"(\d+)", [.Int]).define_as("list", r"([\s\S]*)", [.List])
+    let y = new([Library.new<Key>().with_dictionary(d).define(r"$n (big )?boxes:\n$list", .One)])?
+    y.run(["2 boxes:\na\nb"]) { _k, args => {
+        assert args.values == [.Int(2), .Absent, .List(["a", "b"])]
+        assert !args.has(1) && args.has(2) && !args.has(3)
+        assert args.uint(0)? == 2
+        assert args.step.starts_with("2 boxes")
+        assert (try args.text(0)) == .Err(.Fail { why: "value 0 should be text, but is an integer" })
+        assert (try args.text(3)).is_err()
+    } }?
+}
+
+test "values that can't be converted" {
+    let y = new([Library.new<Key>().with_dictionary(Dictionary.new().define_as("n", r"(\w+)", [.Int])).define(r"$n boxes", .One)])?
+    let r = try keys(y, ["some boxes"])
+    assert r == .Err(Invalid { report: "some boxes <-- Cannot convert [some] to an integer" })
+}
+
+test "text is read as whatever the step asks for" {
+    let y = new([Library.new<Key>().define(r"(\S+) (\S+) (\S+)", .One)])?
+    y.run(["-3 1.5 2015-07-24"]) { _k, args => {
+        assert args.int(0)? == -3
+        assert args.float(0)? == -3.0
+        assert args.float(1)? == 1.5
+        assert args.date(2)?.year == 2015
+        assert (try args.uint(0)) == .Err(.Fail { why: "value 0 must not be negative, but is -3" })
+        assert (try args.int(2)) == .Err(.Fail { why: "Cannot convert [2015-07-24] to an integer" })
+    } }?
+}
+
+test "a failure ends the run and passes through" {
+    let y = new([Library.new<Key>().define("one", .One).define("two", .Two)])?
+    let ran: u64 = 0
+    let n = try { y.run(["one", "two", "one"]) { k, _args => { ran += 1; if k == .Two { fail Broken { n: 7 } } } }?; 0 } catch {
+        Broken { n } => n
+        Invalid { .. } => 1
+    }
+    assert n == 7
+    assert ran == 2
+}
+
+test "steps that do nothing yet" {
+    let y = new([Library.new<Key>().pending("later").define("now", .One)])?
+    assert keys(y, ["later", "now"])? == [.One]
+}
+
+test "given, when and then" {
+    let y = new([Library.new<Key>().given("^a wall", .One).when("it falls", .Two).then("it is gone", .Three)])?
+    assert keys(y, ["Given a wall", "  and a wall", "When it falls", "But it falls", "Then it is gone"])? == [.One, .One, .Two, .Two, .Three]
+    assert why_not(y, ["a wall"]).contains("Undefined Step")
+}
+
+test "every language has its own words" {
+    let french = Library.new<Key>().in_language(.French).given("un mur", .One).when("il tombe", .Two)
+    assert keys(new([french])?, ["Étant donné un mur", "Lorsqu' il tombe"])? == [.One, .Two]
+    // All letters count when definitions are compared, not only a to z.
+    let russian = Library.new<Key>().in_language(.Russian).given("(.+) болен", .One).given("пациент (.+)", .Two)
+    assert keys(new([russian])?, ["Дано пациент болен"])? == [.Two]
+    for l in [Language.Chinese, .Dutch, .English, .French, .German, .Norwegian, .Pirate, .Polish, .Portuguese, .Russian, .Spanish, .Ukrainian] {
+        let all = Library.new<Key>().in_language(l.clone()).given("(x)", .One).when("(y)", .Two).then("(z)", .Three)
+        // Words with groups of their own would shift the values.
+        for m in new([all])?.macros { assert m.matcher.capture_names().len() <= 2 && m.converters.len() == 1 }
+        let w = l.words()
+        for words in [w.feature, w.scenario, w.background, w.examples, w.pending, w.only, w.given, w.when, w.then, w.rule ?? ""] {
+            assert group_count(words)? == 0
+        }
+    }
+}
+
+test "faults in libraries" {
+    assert fault(Library.new<Key>().given("x", .One).given("x", .Two)) == "Duplicate step: [Given x]"
+    assert fault(Library.new<Key>().given("x", .One).then("x", .Two)) == ""
+    assert fault(Library.new<Key>().define("(x", .One)).starts_with("Bad pattern: [(x]")
+    assert fault(Library.new<Key>().with_dictionary(Dictionary.new().define("a", "x").define("a", "y"))) == "Duplicate term: [a]"
+}
