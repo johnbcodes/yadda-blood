@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # release.yml tests a new version before it publishes it
 
 permissions: {}
 
 # A new push to a pull request makes the run before it pointless. On main, every run ends.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -29,6 +30,8 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test
+      - name: Check that this version can be released
+        run: dev/release.sh
 
   macos:
     name: macOS

@@ -13,7 +13,7 @@ Package {
     caps: []
     test_caps: [.Fs]
     test_deps: [
-        Dep { name: "yadda", source: .Git { url: "https://github.com/johnbcodes/yadda-blood.git", branch: "main", path: "pkg/yadda" }, caps: [.Fs] }
+        Dep { name: "yadda", source: .Git { url: "https://github.com/johnbcodes/yadda-blood.git", tag: "v0.1.0", path: "pkg/yadda" }, caps: [.Fs] }
     ]
     batches: [
         Batch { name: "bottles", include: ["src/*.blood"], exclude: ["src/*_tests.blood"] }
@@ -24,7 +24,9 @@ Package {
 
 `.Fs` lets tests read feature files. Both the package and the dependency need it. The second batch marks files that end in `_tests.blood` as tests. Only those can use `test_deps`.
 
-Then run `blood pkg lock`, once the files below are there. In a workspace that has `yadda` as a member, leave out `source`.
+Then run `blood pkg lock`, once the files below are there.
+
+To keep a copy of yadda-blood in your own repository instead, unpack the archive of a [release](https://github.com/johnbcodes/yadda-blood/releases) in the top folder of your workspace. It goes to `pkg/yadda`, which has to be a member of the workspace. Then leave out `source`.
 
 ## 2. Write a feature
 

@@ -161,6 +161,13 @@ blood lint
 
 `pkg/yadda` is the library. Its tests compare the parser with yadda 3.2.0 on the 74 feature files of yadda's own test suite, which are in `pkg/yadda/fixtures`. All but one give the same result or the same error. The other is a malformed table that both refuse, at different lines.
 
+### Releasing
+
+1. Change `version` in `pkg/yadda/package.blood`, and the version in [getting started](docs/getting-started.md).
+2. Say what's new in [`CHANGELOG.md`](CHANGELOG.md), under a heading with the version and the date.
+
+When that gets to `main`, a workflow runs all tests again, tags the version and publishes a release. `dev/release.sh` checks both steps, and CI runs it for every pull request.
+
 ## License
 
 [ISC](LICENSE), like yadda.
