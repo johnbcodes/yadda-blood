@@ -1,5 +1,7 @@
 # yadda-blood
 
+[![Blood version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fjohnbcodes%2Fyadda-blood%2Fmain%2F.github%2Factions%2Fsetup-blood%2FSHA256SUMS.txt&search=blood-%28%5B0-9.%5D%2B%29-linux&replace=%241&label=Blood&color=8b0000)](https://github.com/anomalyco/blood/releases)
+
 Behaviour-driven tests for [Blood](https://blood-lang.org): describe what your program should do in plain language, and run the description as a test.
 
 This is a Blood version of Stephen Cresswell's [yadda](https://github.com/acuminous/yadda) for JavaScript. It reads the same feature files, and has an API made for Blood.
