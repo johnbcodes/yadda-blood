@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0.0, a new minor version can break existing code.
 
+## 0.1.1 - 2027-01-01
+
+For Blood 0.0.30. The library is the same as in 0.1.0.
+
 ## 0.1.0 - 2026-12-30
 
 The first release, for Blood 0.0.28.

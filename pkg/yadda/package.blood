@@ -2,7 +2,7 @@
 /// https://github.com/acuminous/yadda.
 Package {
     name: "yadda"
-    version: "0.1.0"
+    version: "0.1.1"
     /// To find and read feature files.
     caps: [.Fs]
     deps: [Dep { name: "regex", source: .Blood }]

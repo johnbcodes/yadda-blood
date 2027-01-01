@@ -13,7 +13,7 @@ Package {
     caps: []
     test_caps: [.Fs]
     test_deps: [
-        Dep { name: "yadda", source: .Git { url: "https://github.com/johnbcodes/yadda-blood.git", tag: "v0.1.0", path: "pkg/yadda" }, caps: [.Fs] }
+        Dep { name: "yadda", source: .Git { url: "https://github.com/johnbcodes/yadda-blood.git", tag: "v0.1.1", path: "pkg/yadda" }, caps: [.Fs] }
     ]
     batches: [
         Batch { name: "bottles", include: ["src/*.blood"], exclude: ["src/*_tests.blood"] }
